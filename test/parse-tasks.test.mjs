@@ -59,3 +59,35 @@ test('records other requirements as text plus a boolean', () => {
 test('ids are numbers', () => {
   assert.equal(typeof byId[482].id, 'number');
 });
+
+// Strictness. These rows are written inline rather than added to the shared
+// fixture, because a malformed row in the fixture would break every test above.
+
+test('throws on an unknown tier', () => {
+  assert.throws(() => parseTasks(
+    '{{League2TaskRow|N|D|s=|other=|tier=legendary|region=Global|id=1}}'), /tier/i);
+});
+
+test('throws on an unknown named parameter', () => {
+  assert.throws(() => parseTasks(
+    '{{League2TaskRow|N|D|s=|other=|tier=easy|region=Global|id=1|bogus=yes}}'), /bogus/);
+});
+
+test('throws when a positional field is missing', () => {
+  assert.throws(() => parseTasks(
+    '{{League2TaskRow|N|s=|other=|tier=easy|region=Global|id=1}}'), /positional/i);
+});
+
+test('accepts the clue parameter used by 42 real rows', () => {
+  const [t] = parseTasks(
+    '{{League2TaskRow|N|D|s=|other=|tier=easy|region=Global|id=102|clue=yes}}');
+  assert.equal(t.id, 102);
+  assert.equal(t.name, 'N');
+  assert.equal(t.description, 'D');
+});
+
+test('accepts id 0, which the Leagues tutorial task really uses', () => {
+  const [t] = parseTasks(
+    '{{League2TaskRow|N|D|s=|other=|tier=easy|region=Misthalin|id=0}}');
+  assert.equal(t.id, 0);
+});
