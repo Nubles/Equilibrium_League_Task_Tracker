@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Equilibrium League — Next Task</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header>
+  <h1>Equilibrium League — Next Task</h1>
+  <p id="status" role="status"></p>
+</header>
+
+<section id="progress"></section>
+
+<details id="setup" open>
+  <summary>Your levels and regions</summary>
+  <p class="hint">
+    Nothing is fetched from the wiki or from Jagex — enter your league levels here.
+    Everything is stored in this browser only. <strong>Combat</strong> is your combat
+    level, not a skill; seven tasks are gated on it.
+  </p>
+  <div id="skills"></div>
+  <h3>Unlocked regions</h3>
+  <div id="regions"></div>
+  <h3>Backup</h3>
+  <p class="hint">Paste completed task ids (any separator), or move your data between devices.</p>
+  <textarea id="paste-ids" rows="2" placeholder="482, 483, 1200"></textarea>
+  <button id="add-ids" type="button">Mark these complete</button>
+  <button id="export" type="button">Export</button>
+  <button id="import" type="button">Import</button>
+</details>
+
+<section id="controls">
+  <h2>Strategy</h2>
+  <label>
+    Points <input type="range" id="pvc" min="0" max="1" step="0.05" value="0"> Task count
+    <span id="pvc-label">pure points</span>
+  </label>
+  <label><input type="checkbox" id="blessing"> Prioritise blessing tasks</label>
+</section>
+
+<main>
+  <h2>Do these next</h2>
+  <ol id="task-list"></ol>
+  <h2>Almost there</h2>
+  <ul id="almost-list"></ul>
+</main>
+
+<script type="module" src="src/app.mjs"></script>
+</body>
+</html>

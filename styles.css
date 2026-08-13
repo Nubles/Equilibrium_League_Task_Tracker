@@ -1,0 +1,21 @@
+:root { color-scheme: light dark; }
+body { font: 16px/1.5 system-ui, sans-serif; margin: 0 auto; max-width: 54rem; padding: 1rem; }
+h1 { font-size: 1.4rem; }
+h2 { font-size: 1.1rem; margin-top: 1.5rem; }
+h3 { font-size: .95rem; margin-bottom: .25rem; }
+.hint { opacity: .7; font-size: .875rem; }
+#status { min-height: 1.5em; }
+#status.error { color: #c0392b; font-weight: 600; }
+#skills { display: grid; grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr)); gap: .35rem; }
+#skills label { display: flex; justify-content: space-between; gap: .4rem; font-size: .85rem; }
+#skills input { width: 3.6rem; }
+#regions label { display: inline-block; margin: 0 .75rem .4rem 0; }
+textarea { width: 100%; box-sizing: border-box; }
+button { margin: .25rem .25rem .25rem 0; }
+#task-list { padding-left: 1.25rem; }
+#task-list li { margin-bottom: .8rem; }
+.task-name { font-weight: 600; }
+.task-meta { font-size: .85rem; opacity: .75; }
+.task-why { font-size: .8rem; }
+.task-why ul { margin: .25rem 0; padding-left: 1rem; }
+@media (max-width: 480px) { body { padding: .5rem; } }
