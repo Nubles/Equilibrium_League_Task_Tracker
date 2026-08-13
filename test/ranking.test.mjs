@@ -100,3 +100,14 @@ test('breakdown explains the score', () => {
   assert.ok(r.breakdown.some((line) => line.includes('hard')));
   assert.ok(r.breakdown.some((line) => line.toLowerCase().includes('item')));
 });
+
+// The summary line must not state arithmetic that does not hold. Without the
+// blessing factor it would read "Score 20.0 = value 10 / effort 1.00".
+test('breakdown arithmetic holds under blessing hunt', () => {
+  const ctx = { ...baseCtx, blessingHunt: true };
+  const r = scoreTask(mk({ tier: 'easy', points: 10, blessing: true }), ctx);
+  assert.equal(r.score, 20);
+  const summary = r.breakdown[r.breakdown.length - 1];
+  assert.match(summary, /Score 20\.0/);
+  assert.match(summary, /blessing/i);
+});
