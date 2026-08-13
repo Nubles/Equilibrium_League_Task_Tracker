@@ -1078,6 +1078,17 @@ test('breakdown explains the score', () => {
   assert.ok(r.breakdown.some((line) => line.includes('hard')));
   assert.ok(r.breakdown.some((line) => line.toLowerCase().includes('item')));
 });
+
+// The summary line must not state arithmetic that does not hold. Without the
+// blessing factor it would read "Score 20.0 = value 10 / effort 1.00".
+test('breakdown arithmetic holds under blessing hunt', () => {
+  const ctx = { ...baseCtx, blessingHunt: true };
+  const r = scoreTask(mk({ tier: 'easy', points: 10, blessing: true }), ctx);
+  assert.equal(r.score, 20);
+  const summary = r.breakdown[r.breakdown.length - 1];
+  assert.match(summary, /Score 20\.0/);
+  assert.match(summary, /blessing/i);
+});
 ```
 
 - [ ] **Step 3: Run the test to verify it fails**
@@ -1154,7 +1165,13 @@ export function scoreTask(task, ctx) {
   if (blessing > 1) {
     breakdown.push(`Blessing task (score x${blessing})`);
   }
-  breakdown.push(`Score ${score.toFixed(1)} = value ${value.toFixed(0)} / effort ${effort.toFixed(2)}`);
+  // The blessing multiplier must appear in this equation. Omitting it makes the
+  // line state something false — the whole point of `breakdown` is that a user
+  // can check the arithmetic, so it has to actually add up.
+  breakdown.push(
+    blessing > 1
+      ? `Score ${score.toFixed(1)} = value ${value.toFixed(0)} / effort ${effort.toFixed(2)} x ${blessing} blessing`
+      : `Score ${score.toFixed(1)} = value ${value.toFixed(0)} / effort ${effort.toFixed(2)}`);
 
   return { score, effort, value, breakdown };
 }
@@ -1170,7 +1187,7 @@ export function rankTasks(tasks, ctx) {
 - [ ] **Step 5: Run the test to verify it passes**
 
 Run: `npm test`
-Expected: PASS — 73 tests total
+Expected: PASS — 74 tests total
 
 - [ ] **Step 6: Commit**
 
@@ -1348,7 +1365,7 @@ export function almostThere(tasks, ctx, maxGap = 3) {
 - [ ] **Step 4: Run the test to verify it passes**
 
 Run: `npm test`
-Expected: PASS — 82 tests total
+Expected: PASS — 83 tests total
 
 - [ ] **Step 5: Commit**
 
@@ -1490,7 +1507,7 @@ export function upstreamUrl(rsn) {
 - [ ] **Step 4: Run the test to verify it passes**
 
 Run: `npm test`
-Expected: PASS — 93 tests total
+Expected: PASS — 94 tests total
 
 - [ ] **Step 5: Write the Worker**
 
@@ -1795,7 +1812,7 @@ export async function fetchPlayer(rsn, { fetchImpl = fetch, storage } = {}) {
 - [ ] **Step 4: Run the test to verify it passes**
 
 Run: `npm test`
-Expected: PASS — 99 tests total
+Expected: PASS — 100 tests total
 
 - [ ] **Step 5: Commit**
 
@@ -1916,7 +1933,7 @@ export function summariseProgress(tasks, completedIds) {
 - [ ] **Step 4: Run the test to verify it passes**
 
 Run: `npm test`
-Expected: PASS — 107 tests total
+Expected: PASS — 108 tests total
 
 - [ ] **Step 5: Write the page shell**
 
