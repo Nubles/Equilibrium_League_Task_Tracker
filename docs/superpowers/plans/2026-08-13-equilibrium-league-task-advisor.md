@@ -781,7 +781,7 @@ git commit -m "feat: add wiki build script and dataset integrity tests"
 - Produces:
   - `effectiveLevel(skill: string, levels: Record<string, number>) => number | null` — `null` means "cannot determine"
   - `meetsRequirements(task: Task, levels) => boolean`
-  - `unmetRequirements(task: Task, levels) => {skill: string, level: number, have: number}[]`
+  - `unmetRequirements(task: Task, levels) => {skill: string, level: number, have: number|null}[]` — `have` is `null` when the level cannot be determined
 
 - [ ] **Step 1: Write the failing test**
 
@@ -844,7 +844,22 @@ test('unmetRequirements reports the gap', () => {
   assert.deepEqual(unmetRequirements(task, levels),
     [{ skill: 'Slayer', level: 65, have: 60 }]);
 });
+
+test('undeterminable requirement reports have as null, not 0', () => {
+  const task = { skills: [{ skill: 'Combat', level: 152 }] };
+  assert.deepEqual(unmetRequirements(task, levels),
+    [{ skill: 'Combat', level: 152, have: null }]);
+});
+
+test('Total level ignores non-numeric entries', () => {
+  assert.equal(effectiveLevel('Total level', { ...levels, note: 'ignore me' }), 210);
+});
 ```
+
+`have: null` rather than `0` is deliberate. Combat level 0 does not exist in
+RuneScape, so a caller rendering "you have 0, need 152" would state a falsehood
+instead of admitting the value is unknown. Task 7 relies on this to skip
+requirements it cannot plan around.
 
 - [ ] **Step 2: Run the test to verify it fails**
 
@@ -864,8 +879,11 @@ const PSEUDO = new Set(['Total level', 'Combat']);
  */
 export function effectiveLevel(skill, levels) {
   if (skill === 'Total level') {
+    // Numeric guard matches the single-skill branch below. Without it a stray
+    // non-numeric entry would turn `sum + lvl` into string concatenation and
+    // silently corrupt every Total-level comparison.
     return Object.entries(levels)
-      .filter(([name]) => !PSEUDO.has(name))
+      .filter(([name, lvl]) => !PSEUDO.has(name) && typeof lvl === 'number')
       .reduce((sum, [, lvl]) => sum + lvl, 0);
   }
   if (skill === 'Combat') {
@@ -874,13 +892,19 @@ export function effectiveLevel(skill, levels) {
   return typeof levels[skill] === 'number' ? levels[skill] : 1;
 }
 
-/** Requirements the player does not currently satisfy. */
+/**
+ * Requirements the player does not currently satisfy.
+ *
+ * `have` stays `null` when the level cannot be determined. Reporting 0 would be
+ * a lie — Combat level 0 does not exist in RuneScape — and any caller that
+ * displayed it would state something false rather than "unknown".
+ */
 export function unmetRequirements(task, levels) {
   const out = [];
   for (const req of task.skills) {
     const have = effectiveLevel(req.skill, levels);
     if (have === null || have < req.level) {
-      out.push({ skill: req.skill, level: req.level, have: have === null ? 0 : have });
+      out.push({ skill: req.skill, level: req.level, have });
     }
   }
   return out;
@@ -894,7 +918,7 @@ export function meetsRequirements(task, levels) {
 - [ ] **Step 4: Run the test to verify it passes**
 
 Run: `npm test`
-Expected: PASS — 56 tests total
+Expected: PASS — 58 tests total
 
 - [ ] **Step 5: Commit**
 
@@ -1146,7 +1170,7 @@ export function rankTasks(tasks, ctx) {
 - [ ] **Step 5: Run the test to verify it passes**
 
 Run: `npm test`
-Expected: PASS — 71 tests total
+Expected: PASS — 73 tests total
 
 - [ ] **Step 6: Commit**
 
@@ -1164,7 +1188,7 @@ git commit -m "feat: add task filtering, effort model and scoring"
 - Test: `test/almost-there.test.mjs`
 
 **Interfaces:**
-- Consumes: `unmetRequirements` from `src/levels.mjs`, `effectiveLevel` from `src/levels.mjs`
+- Consumes: `unmetRequirements` from `src/levels.mjs`
 - Produces: `almostThere(tasks, ctx, maxGap = 3) => { skill, have, need, gap, taskCount, totalPoints, tasks }[]` sorted by `totalPoints` descending
 
 - [ ] **Step 1: Write the failing test**
@@ -1245,6 +1269,11 @@ test('sorts groups by total points descending', () => {
   assert.deepEqual(out.map((g) => g.skill), ['Mining', 'Slayer']);
 });
 
+test('skips requirements whose level cannot be determined', () => {
+  const out = almostThere([mk({ id: 2, skills: [{ skill: 'Combat', level: 152 }] })], ctx);
+  assert.deepEqual(out, []);
+});
+
 test('reports the highest level needed to unlock the whole group', () => {
   const out = almostThere([
     mk({ id: 2, skills: [{ skill: 'Slayer', level: 72 }] }),
@@ -1265,7 +1294,7 @@ Expected: FAIL — `Cannot find module '../src/almost-there.mjs'`
 Create `src/almost-there.mjs`:
 
 ```js
-import { unmetRequirements, effectiveLevel } from './levels.mjs';
+import { unmetRequirements } from './levels.mjs';
 
 /**
  * Tasks blocked by exactly one skill, within maxGap levels, grouped by skill.
@@ -1282,13 +1311,18 @@ export function almostThere(tasks, ctx, maxGap = 3) {
     if (unmet.length !== 1) continue;
 
     const [req] = unmet;
+    // `have` is null when the level cannot be determined (Combat absent from
+    // WikiSync). There is no gap to plan around, so skip rather than letting
+    // null coerce to 0 and invent one.
+    if (req.have === null) continue;
+
     const gap = req.level - req.have;
     if (gap <= 0 || gap > maxGap) continue;
 
     if (!groups.has(req.skill)) {
       groups.set(req.skill, {
         skill: req.skill,
-        have: effectiveLevel(req.skill, ctx.levels) ?? 0,
+        have: req.have,
         need: req.level,
         gap,
         taskCount: 0,
@@ -1314,7 +1348,7 @@ export function almostThere(tasks, ctx, maxGap = 3) {
 - [ ] **Step 4: Run the test to verify it passes**
 
 Run: `npm test`
-Expected: PASS — 79 tests total
+Expected: PASS — 82 tests total
 
 - [ ] **Step 5: Commit**
 
@@ -1456,7 +1490,7 @@ export function upstreamUrl(rsn) {
 - [ ] **Step 4: Run the test to verify it passes**
 
 Run: `npm test`
-Expected: PASS — 90 tests total
+Expected: PASS — 93 tests total
 
 - [ ] **Step 5: Write the Worker**
 
@@ -1761,7 +1795,7 @@ export async function fetchPlayer(rsn, { fetchImpl = fetch, storage } = {}) {
 - [ ] **Step 4: Run the test to verify it passes**
 
 Run: `npm test`
-Expected: PASS — 96 tests total
+Expected: PASS — 99 tests total
 
 - [ ] **Step 5: Commit**
 
@@ -1882,7 +1916,7 @@ export function summariseProgress(tasks, completedIds) {
 - [ ] **Step 4: Run the test to verify it passes**
 
 Run: `npm test`
-Expected: PASS — 104 tests total
+Expected: PASS — 107 tests total
 
 - [ ] **Step 5: Write the page shell**
 
