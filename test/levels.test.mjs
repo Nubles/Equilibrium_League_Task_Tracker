@@ -54,3 +54,13 @@ test('unmetRequirements reports the gap', () => {
   assert.deepEqual(unmetRequirements(task, levels),
     [{ skill: 'Slayer', level: 65, have: 60 }]);
 });
+
+test('undeterminable requirement reports have as null, not 0', () => {
+  const task = { skills: [{ skill: 'Combat', level: 152 }] };
+  assert.deepEqual(unmetRequirements(task, levels),
+    [{ skill: 'Combat', level: 152, have: null }]);
+});
+
+test('Total level ignores non-numeric entries', () => {
+  assert.equal(effectiveLevel('Total level', { ...levels, note: 'ignore me' }), 210);
+});

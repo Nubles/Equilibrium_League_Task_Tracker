@@ -6,8 +6,11 @@ const PSEUDO = new Set(['Total level', 'Combat']);
  */
 export function effectiveLevel(skill, levels) {
   if (skill === 'Total level') {
+    // Numeric guard matches the single-skill branch below. Without it a stray
+    // non-numeric entry would turn `sum + lvl` into string concatenation and
+    // silently corrupt every Total-level comparison.
     return Object.entries(levels)
-      .filter(([name]) => !PSEUDO.has(name))
+      .filter(([name, lvl]) => !PSEUDO.has(name) && typeof lvl === 'number')
       .reduce((sum, [, lvl]) => sum + lvl, 0);
   }
   if (skill === 'Combat') {
@@ -16,13 +19,19 @@ export function effectiveLevel(skill, levels) {
   return typeof levels[skill] === 'number' ? levels[skill] : 1;
 }
 
-/** Requirements the player does not currently satisfy. */
+/**
+ * Requirements the player does not currently satisfy.
+ *
+ * `have` stays `null` when the level cannot be determined. Reporting 0 would be
+ * a lie — Combat level 0 does not exist in RuneScape — and any caller that
+ * displayed it would state something false rather than "unknown".
+ */
 export function unmetRequirements(task, levels) {
   const out = [];
   for (const req of task.skills) {
     const have = effectiveLevel(req.skill, levels);
     if (have === null || have < req.level) {
-      out.push({ skill: req.skill, level: req.level, have: have === null ? 0 : have });
+      out.push({ skill: req.skill, level: req.level, have });
     }
   }
   return out;
