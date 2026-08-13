@@ -1399,7 +1399,7 @@ runtime.**
 - Consumes: nothing
 - Produces:
   - `SKILLS: string[]` — the 29 real skills, exactly as the task data names them
-  - `MIN_LEVEL = 1`, `MAX_LEVEL = 150`, `ALWAYS_UNLOCKED = ['Global','Misthalin','Havenhythe']`
+  - `MIN_LEVEL = 1`, `MAX_LEVEL = 152`, `ENTERABLE` (`SKILLS` + `Combat`), `ALWAYS_UNLOCKED = ['Global','Misthalin','Havenhythe']`
   - `emptyState() => { levels: {}, completedIds: [], regions: string[] }`
   - `setLevel(state, skill, level) => state` — immutable, throws on bad input
   - `toggleTask(state, id) => state` — immutable
