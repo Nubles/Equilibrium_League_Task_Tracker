@@ -127,7 +127,23 @@ test('preserves empty fields', () => {
 test('returns single element when no pipes', () => {
   assert.deepEqual(splitTopLevel('abc'), ['abc']);
 });
+
+test('throws on an unexpected closing bracket', () => {
+  assert.throws(() => splitTopLevel('a]]|b|c'), /Unbalanced/);
+});
+
+test('throws on an unclosed opening bracket', () => {
+  assert.throws(() => splitTopLevel('{{a|b|c'), /Unbalanced/);
+});
+
+test('throws on mismatched bracket types', () => {
+  assert.throws(() => splitTopLevel('[[foo}}|bar'), /Mismatched/);
+});
 ```
+
+Malformed input must fail loudly rather than silently merging fields. A counter
+that only tracks depth cannot detect `[[foo}}`, so the implementation tracks the
+expected closer on a stack.
 
 - [ ] **Step 4: Run the test to verify it fails**
 
@@ -139,36 +155,60 @@ Expected: FAIL — `Cannot find module '../src/split-pipes.mjs'`
 Create `src/split-pipes.mjs`:
 
 ```js
+const CLOSER_FOR = { '[[': ']]', '{{': '}}' };
+const CLOSERS = new Set([']]', '}}']);
+
 /**
  * Split a wikitext parameter string on `|`, ignoring pipes nested inside
  * [[wiki links]] or {{templates}}.
+ *
+ * Throws on malformed input. This is the foundation every later parser sits
+ * on, and silently merging fields would corrupt task records with no signal,
+ * so unbalanced or mismatched brackets fail loudly instead.
  */
 export function splitTopLevel(s) {
   const parts = [];
-  let depth = 0;
+  const expected = [];
   let cur = '';
 
   for (let i = 0; i < s.length; i++) {
     const two = s.slice(i, i + 2);
-    if (two === '[[' || two === '{{') {
-      depth++;
+
+    if (CLOSER_FOR[two]) {
+      expected.push(CLOSER_FOR[two]);
       cur += two;
       i++;
       continue;
     }
-    if (two === ']]' || two === '}}') {
-      depth--;
+
+    if (CLOSERS.has(two)) {
+      if (expected.length === 0) {
+        throw new Error(
+          `Unbalanced wikitext: unexpected "${two}" at index ${i} in: ${s.slice(0, 80)}`);
+      }
+      const want = expected.pop();
+      if (want !== two) {
+        throw new Error(
+          `Mismatched wikitext: expected "${want}" but found "${two}" at index ${i} in: ${s.slice(0, 80)}`);
+      }
       cur += two;
       i++;
       continue;
     }
-    if (s[i] === '|' && depth === 0) {
+
+    if (s[i] === '|' && expected.length === 0) {
       parts.push(cur);
       cur = '';
       continue;
     }
     cur += s[i];
   }
+
+  if (expected.length > 0) {
+    throw new Error(
+      `Unbalanced wikitext: ${expected.length} unclosed bracket(s) in: ${s.slice(0, 80)}`);
+  }
+
   parts.push(cur);
   return parts;
 }
@@ -177,7 +217,7 @@ export function splitTopLevel(s) {
 - [ ] **Step 6: Run the test to verify it passes**
 
 Run: `npm test`
-Expected: PASS — 6 tests
+Expected: PASS — 9 tests
 
 - [ ] **Step 7: Commit**
 
@@ -271,7 +311,7 @@ export function stripMarkup(s) {
 - [ ] **Step 4: Run the test to verify it passes**
 
 Run: `npm test`
-Expected: PASS — 13 tests total
+Expected: PASS — 16 tests total
 
 - [ ] **Step 5: Commit**
 
@@ -456,7 +496,7 @@ export function parseTasks(wikitext) {
 - [ ] **Step 5: Run the test to verify it passes**
 
 Run: `npm test`
-Expected: PASS — 23 tests total
+Expected: PASS — 26 tests total
 
 - [ ] **Step 6: Commit**
 
@@ -576,7 +616,7 @@ test('no task has an empty name', () => {
 - [ ] **Step 4: Run the tests**
 
 Run: `npm test`
-Expected: PASS — 31 tests total
+Expected: PASS — 34 tests total
 
 - [ ] **Step 5: Commit**
 
@@ -713,7 +753,7 @@ export function meetsRequirements(task, levels) {
 - [ ] **Step 4: Run the test to verify it passes**
 
 Run: `npm test`
-Expected: PASS — 43 tests total
+Expected: PASS — 46 tests total
 
 - [ ] **Step 5: Commit**
 
@@ -965,7 +1005,7 @@ export function rankTasks(tasks, ctx) {
 - [ ] **Step 5: Run the test to verify it passes**
 
 Run: `npm test`
-Expected: PASS — 58 tests total
+Expected: PASS — 61 tests total
 
 - [ ] **Step 6: Commit**
 
@@ -1133,7 +1173,7 @@ export function almostThere(tasks, ctx, maxGap = 3) {
 - [ ] **Step 4: Run the test to verify it passes**
 
 Run: `npm test`
-Expected: PASS — 66 tests total
+Expected: PASS — 69 tests total
 
 - [ ] **Step 5: Commit**
 
@@ -1275,7 +1315,7 @@ export function upstreamUrl(rsn) {
 - [ ] **Step 4: Run the test to verify it passes**
 
 Run: `npm test`
-Expected: PASS — 83 tests total
+Expected: PASS — 80 tests total
 
 - [ ] **Step 5: Write the Worker**
 
@@ -1580,7 +1620,7 @@ export async function fetchPlayer(rsn, { fetchImpl = fetch, storage } = {}) {
 - [ ] **Step 4: Run the test to verify it passes**
 
 Run: `npm test`
-Expected: PASS — 72 tests total
+Expected: PASS — 86 tests total
 
 - [ ] **Step 5: Commit**
 
@@ -1701,7 +1741,7 @@ export function summariseProgress(tasks, completedIds) {
 - [ ] **Step 4: Run the test to verify it passes**
 
 Run: `npm test`
-Expected: PASS — 91 tests total
+Expected: PASS — 94 tests total
 
 - [ ] **Step 5: Write the page shell**
 
