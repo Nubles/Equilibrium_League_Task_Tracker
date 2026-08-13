@@ -24,9 +24,31 @@ test('removes italic markup', () => {
 });
 
 test('drops unknown templates', () => {
-  assert.equal(stripMarkup('A {{Coins|875}} reward'), 'A reward');
+  assert.equal(stripMarkup('A {{UnknownTemplate|param}} reward'), 'A reward');
 });
 
 test('returns empty string for empty input', () => {
   assert.equal(stripMarkup(''), '');
+});
+
+test('renders QuestIcon as the quest name', () => {
+  assert.equal(stripMarkup('Completion of {{QuestIcon|Let Them Eat Pie}}'),
+    'Completion of Let Them Eat Pie');
+});
+
+test('renders Coins with the amount', () => {
+  assert.equal(stripMarkup('{{Coins|1000}}'), '1000 coins');
+});
+
+test('renders the lowercase coins template too', () => {
+  assert.equal(stripMarkup('pay {{coins|500}} to [[Matthias]]'),
+    'pay 500 coins to Matthias');
+});
+
+test('renders LeagueRegion as the region name', () => {
+  assert.equal(stripMarkup('{{LeagueRegion|Wilderness}}'), 'Wilderness');
+});
+
+test('renders fairycode as the code', () => {
+  assert.equal(stripMarkup('{{fairycode|BJQ}}'), 'BJQ');
 });
