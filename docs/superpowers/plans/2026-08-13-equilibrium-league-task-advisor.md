@@ -635,12 +635,13 @@ git commit -m "feat: parse League2TaskRow wikitext into task records"
 Create `tools/build-tasks.mjs`:
 
 ```js
-import { writeFileSync, mkdirSync } from 'node:fs';
+import { writeFileSync, mkdirSync, readFileSync, existsSync } from 'node:fs';
 import { parseTasks } from '../src/parse-tasks.mjs';
 
 const SOURCE = 'https://runescape.wiki/w/Equilibrium_League/Tasks?action=raw';
 const UA = 'EquilibriumLeagueTaskTracker/1.0 (personal tool, 3 users; +https://github.com/Nubles/Equilibrium_League_Task_Tracker)';
 const EXPECTED_TASKS = 1152;
+const OUT = new URL('../data/tasks.json', import.meta.url);
 
 const res = await fetch(SOURCE, { headers: { 'User-Agent': UA } });
 if (!res.ok) {
@@ -656,9 +657,20 @@ if (tasks.length !== EXPECTED_TASKS) {
   process.exit(1);
 }
 
+// Rewrite only when the task data itself changed. `generatedAt` alone would
+// otherwise make every run produce a diff, so the weekly refresh workflow would
+// commit a no-op change each week and bury real changes in the noise.
+if (existsSync(OUT)) {
+  const current = JSON.parse(readFileSync(OUT, 'utf8'));
+  if (JSON.stringify(current.tasks) === JSON.stringify(tasks)) {
+    console.log(`No change: ${tasks.length} tasks already up to date.`);
+    process.exit(0);
+  }
+}
+
 mkdirSync(new URL('../data/', import.meta.url), { recursive: true });
 writeFileSync(
-  new URL('../data/tasks.json', import.meta.url),
+  OUT,
   JSON.stringify({ generatedAt: new Date().toISOString(), source: SOURCE, tasks }, null, 2),
 );
 
@@ -671,6 +683,17 @@ Run: `npm run build:tasks`
 Expected: `Wrote 1152 tasks to data/tasks.json`
 
 If it reports a different count, stop and inspect the wiki page format before continuing — do not adjust `EXPECTED_TASKS` to make it pass.
+
+Then run it a **second** time and confirm it reports:
+
+```
+No change: 1152 tasks already up to date.
+```
+
+and leaves `data/tasks.json` byte-identical (`git status --porcelain data/tasks.json` prints
+nothing). This idempotency is what makes the weekly refresh workflow in Task 11 meaningful — the
+workflow commits only when `git status` shows a change, so a build that always rewrote the
+timestamp would commit a no-op every week.
 
 - [ ] **Step 3: Write the dataset integrity test**
 
@@ -718,8 +741,12 @@ test('55 blessing tasks', () => {
   assert.equal(tasks.filter((t) => t.blessing).length, 55);
 });
 
-test('624 tasks carry skill requirements', () => {
-  assert.equal(tasks.filter((t) => t.skills.length > 0).length, 624);
+// 621, not 624. Three rows (ids 280, 490, 634) leave `s=` empty and mention a
+// Skillreq inside `other=`, but each is conditional — "Dusty key OR Agility 70",
+// "Herblore 70 IF cleaning the herb yourself". Those are not hard requirements,
+// and filtering on them would wrongly hide tasks the player can do the other way.
+test('621 tasks carry mandatory skill requirements', () => {
+  assert.equal(tasks.filter((t) => t.skills.length > 0).length, 621);
 });
 
 test('no task has an empty name', () => {
