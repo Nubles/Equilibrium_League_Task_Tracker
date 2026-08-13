@@ -282,7 +282,35 @@ test('drops unknown templates', () => {
 test('returns empty string for empty input', () => {
   assert.equal(stripMarkup(''), '');
 });
+
+test('renders QuestIcon as the quest name', () => {
+  assert.equal(stripMarkup('Completion of {{QuestIcon|Let Them Eat Pie}}'),
+    'Completion of Let Them Eat Pie');
+});
+
+test('renders Coins with the amount', () => {
+  assert.equal(stripMarkup('{{Coins|1000}}'), '1000 coins');
+});
+
+test('renders the lowercase coins template too', () => {
+  assert.equal(stripMarkup('pay {{coins|500}} to [[Matthias]]'),
+    'pay 500 coins to Matthias');
+});
+
+test('renders LeagueRegion as the region name', () => {
+  assert.equal(stripMarkup('{{LeagueRegion|Wilderness}}'), 'Wilderness');
+});
+
+test('renders fairycode as the code', () => {
+  assert.equal(stripMarkup('{{fairycode|BJQ}}'), 'BJQ');
+});
 ```
+
+These five templates are the only non-`Skillreq` templates that appear inside
+task rows. Verified against the live wiki data: without these handlers, 34 of
+the 1,152 rows lose content — 32 `other=` fields are damaged and 4 strip to
+completely empty, which would wrongly set `hasOther` to false and silently
+disable the item effort penalty in Task 6's ranking.
 
 - [ ] **Step 2: Run the test to verify it fails**
 
@@ -294,12 +322,28 @@ Expected: FAIL — `Cannot find module '../src/strip-markup.mjs'`
 Create `src/strip-markup.mjs`:
 
 ```js
-/** Convert wikitext fragments into readable plain text. */
+/**
+ * Convert wikitext fragments into readable plain text.
+ *
+ * Named templates are resolved BEFORE the generic template strip at the end.
+ * Order matters: the catch-all deletes a template wholesale, so anything
+ * carrying content a reader needs must be handled above it. Only five
+ * templates ever appear inside task rows — Skillreq, QuestIcon, Coins,
+ * LeagueRegion and fairycode — and all five are handled here.
+ */
 export function stripMarkup(s) {
   if (!s) return '';
   return s
     // {{Skillreq|Slayer|25|pic=...}} -> "Slayer 25"
     .replace(/\{\{Skillreq\|([A-Za-z ]+)\|(\d+)[^}]*\}\}/g, '$1 $2')
+    // {{QuestIcon|Wiz Kid}} -> "Wiz Kid"
+    .replace(/\{\{QuestIcon\|([^|}]*)[^}]*\}\}/gi, '$1')
+    // {{Coins|1000}} -> "1000 coins". The wiki uses both {{Coins}} and {{coins}}.
+    .replace(/\{\{Coins\|([^|}]*)[^}]*\}\}/gi, '$1 coins')
+    // {{LeagueRegion|Wilderness}} -> "Wilderness"
+    .replace(/\{\{LeagueRegion\|([^|}]*)[^}]*\}\}/gi, '$1')
+    // {{fairycode|BJQ}} -> "BJQ"
+    .replace(/\{\{fairycode\|([^|}]*)[^}]*\}\}/gi, '$1')
     // [[target|label]] -> "label"
     .replace(/\[\[[^\]|]*\|([^\]]*)\]\]/g, '$1')
     // [[target]] -> "target"
@@ -316,7 +360,7 @@ export function stripMarkup(s) {
 - [ ] **Step 4: Run the test to verify it passes**
 
 Run: `npm test`
-Expected: PASS — 16 tests total
+Expected: PASS — 21 tests total
 
 - [ ] **Step 5: Commit**
 
@@ -501,7 +545,7 @@ export function parseTasks(wikitext) {
 - [ ] **Step 5: Run the test to verify it passes**
 
 Run: `npm test`
-Expected: PASS — 26 tests total
+Expected: PASS — 31 tests total
 
 - [ ] **Step 6: Commit**
 
@@ -621,7 +665,7 @@ test('no task has an empty name', () => {
 - [ ] **Step 4: Run the tests**
 
 Run: `npm test`
-Expected: PASS — 34 tests total
+Expected: PASS — 39 tests total
 
 - [ ] **Step 5: Commit**
 
@@ -758,7 +802,7 @@ export function meetsRequirements(task, levels) {
 - [ ] **Step 4: Run the test to verify it passes**
 
 Run: `npm test`
-Expected: PASS — 46 tests total
+Expected: PASS — 51 tests total
 
 - [ ] **Step 5: Commit**
 
@@ -1010,7 +1054,7 @@ export function rankTasks(tasks, ctx) {
 - [ ] **Step 5: Run the test to verify it passes**
 
 Run: `npm test`
-Expected: PASS — 61 tests total
+Expected: PASS — 66 tests total
 
 - [ ] **Step 6: Commit**
 
@@ -1178,7 +1222,7 @@ export function almostThere(tasks, ctx, maxGap = 3) {
 - [ ] **Step 4: Run the test to verify it passes**
 
 Run: `npm test`
-Expected: PASS — 69 tests total
+Expected: PASS — 74 tests total
 
 - [ ] **Step 5: Commit**
 
@@ -1320,7 +1364,7 @@ export function upstreamUrl(rsn) {
 - [ ] **Step 4: Run the test to verify it passes**
 
 Run: `npm test`
-Expected: PASS — 80 tests total
+Expected: PASS — 85 tests total
 
 - [ ] **Step 5: Write the Worker**
 
@@ -1625,7 +1669,7 @@ export async function fetchPlayer(rsn, { fetchImpl = fetch, storage } = {}) {
 - [ ] **Step 4: Run the test to verify it passes**
 
 Run: `npm test`
-Expected: PASS — 86 tests total
+Expected: PASS — 91 tests total
 
 - [ ] **Step 5: Commit**
 
@@ -1746,7 +1790,7 @@ export function summariseProgress(tasks, completedIds) {
 - [ ] **Step 4: Run the test to verify it passes**
 
 Run: `npm test`
-Expected: PASS — 94 tests total
+Expected: PASS — 99 tests total
 
 - [ ] **Step 5: Write the page shell**
 
