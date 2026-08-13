@@ -89,6 +89,7 @@ Wiki rows nest pipes inside `[[a|b]]` and `{{Skillreq|X|Y}}`, so `split('|')` co
 node_modules/
 .claude/
 .wrangler/
+.superpowers/
 ```
 
 - [ ] **Step 3: Write the failing test**
@@ -1147,35 +1148,147 @@ git commit -m "feat: add almost-there near-miss analysis"
 
 `sync.runescape.wiki` sends no `Access-Control-Allow-Origin` header on any path, and its OPTIONS preflight returns 403. A browser therefore cannot call it directly. This Worker is required, not optional.
 
+The routing, CORS-origin selection and cache-key logic are pure functions. They
+live in a separate module so they can be unit-tested without a network call,
+satisfying the no-network constraint rather than skipping coverage.
+
 **Files:**
-- Create: `worker/src/index.mjs`, `worker/wrangler.toml`
-- Test: manual (deployment verification — a network test would violate the no-network constraint)
+- Create: `worker/src/lib.mjs`, `worker/src/index.mjs`, `worker/wrangler.toml`
+- Test: `test/worker-lib.test.mjs` (pure logic), plus manual deployment verification for the fetch path
 
 **Interfaces:**
 - Consumes: nothing
-- Produces: `GET {PROXY_BASE}/player/:rsn` → WikiSync JSON with CORS headers, or `{ code: 'NO_USER_DATA' }` passed through with its status
+- Produces:
+  - `ALLOWED_ORIGINS: string[]`, `UPSTREAM`, `GAMEMODE`, `UA`, `CACHE_SECONDS` from `worker/src/lib.mjs`
+  - `parseRsn(pathname: string) => string | null`
+  - `pickOrigin(originHeader: string) => string`
+  - `cacheKeyUrl(rsn: string) => string`
+  - `upstreamUrl(rsn: string) => string`
+  - `GET {PROXY_BASE}/player/:rsn` → WikiSync JSON with CORS headers, or `{ code: 'NO_USER_DATA' }` passed through with its status
 
-- [ ] **Step 1: Write the Worker**
+- [ ] **Step 1: Write the failing test for the pure logic**
 
-Create `worker/src/index.mjs`:
+Create `test/worker-lib.test.mjs`:
 
 ```js
-const UPSTREAM = 'https://sync.runescape.wiki/runescape/player';
-const GAMEMODE = 'LEAGUE_2';
-const UA = 'EquilibriumLeagueTaskTracker/1.0 (personal tool, 3 users; +https://github.com/Nubles/Equilibrium_League_Task_Tracker)';
-const CACHE_SECONDS = 300;
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { parseRsn, pickOrigin, cacheKeyUrl, upstreamUrl, ALLOWED_ORIGINS }
+  from '../worker/src/lib.mjs';
 
-const ALLOWED_ORIGINS = [
+test('accepts a valid rsn path', () => {
+  assert.equal(parseRsn('/player/Nubles'), 'Nubles');
+});
+
+test('accepts names with spaces, underscores and hyphens', () => {
+  assert.equal(parseRsn('/player/Cool Guy_1'), 'Cool Guy_1');
+  assert.equal(parseRsn('/player/a-b'), 'a-b');
+});
+
+test('rejects names longer than 12 characters', () => {
+  assert.equal(parseRsn('/player/abcdefghijklm'), null);
+});
+
+test('rejects an empty name', () => {
+  assert.equal(parseRsn('/player/'), null);
+});
+
+test('rejects other paths', () => {
+  assert.equal(parseRsn('/'), null);
+  assert.equal(parseRsn('/player/Nubles/extra'), null);
+  assert.equal(parseRsn('/admin/Nubles'), null);
+});
+
+test('rejects path traversal attempts', () => {
+  assert.equal(parseRsn('/player/../secret'), null);
+});
+
+test('echoes an allowed origin', () => {
+  assert.equal(pickOrigin('http://localhost:8080'), 'http://localhost:8080');
+});
+
+test('falls back to the first allowed origin for unknown origins', () => {
+  assert.equal(pickOrigin('https://evil.example'), ALLOWED_ORIGINS[0]);
+  assert.equal(pickOrigin(''), ALLOWED_ORIGINS[0]);
+});
+
+test('cache key is case-insensitive and encoded', () => {
+  assert.equal(cacheKeyUrl('NuBLes'), cacheKeyUrl('nubles'));
+  assert.ok(cacheKeyUrl('Cool Guy').includes('Cool%20Guy'.toLowerCase())
+    || cacheKeyUrl('Cool Guy').includes('cool%20guy'));
+});
+
+test('upstream url targets the league gamemode', () => {
+  assert.equal(upstreamUrl('Nubles'),
+    'https://sync.runescape.wiki/runescape/player/Nubles/LEAGUE_2');
+});
+
+test('upstream url encodes spaces', () => {
+  assert.ok(upstreamUrl('Cool Guy').includes('Cool%20Guy'));
+});
+```
+
+- [ ] **Step 2: Run the test to verify it fails**
+
+Run: `npm test`
+Expected: FAIL — `Cannot find module '../worker/src/lib.mjs'`
+
+- [ ] **Step 3: Write the pure logic module**
+
+Create `worker/src/lib.mjs`:
+
+```js
+export const UPSTREAM = 'https://sync.runescape.wiki/runescape/player';
+export const GAMEMODE = 'LEAGUE_2';
+export const UA = 'EquilibriumLeagueTaskTracker/1.0 (personal tool, 3 users; +https://github.com/Nubles/Equilibrium_League_Task_Tracker)';
+export const CACHE_SECONDS = 300;
+
+export const ALLOWED_ORIGINS = [
   'https://nubles.github.io',
   'http://localhost:8080',
   'http://127.0.0.1:8080',
 ];
 
+const PLAYER_PATH = /^\/player\/([A-Za-z0-9 _-]{1,12})$/;
+
+/** Extract a RuneScape name from the request path, or null if malformed. */
+export function parseRsn(pathname) {
+  const match = PLAYER_PATH.exec(pathname);
+  return match ? match[1] : null;
+}
+
+/** Echo the request origin when allowed, otherwise fall back to the primary. */
+export function pickOrigin(originHeader) {
+  return ALLOWED_ORIGINS.includes(originHeader) ? originHeader : ALLOWED_ORIGINS[0];
+}
+
+/** Cache key. Lower-cased so name capitalisation does not fragment the cache. */
+export function cacheKeyUrl(rsn) {
+  return `https://cache.invalid/player/${encodeURIComponent(rsn.toLowerCase())}`;
+}
+
+export function upstreamUrl(rsn) {
+  return `${UPSTREAM}/${encodeURIComponent(rsn)}/${GAMEMODE}`;
+}
+```
+
+- [ ] **Step 4: Run the test to verify it passes**
+
+Run: `npm test`
+Expected: PASS — 83 tests total
+
+- [ ] **Step 5: Write the Worker**
+
+Create `worker/src/index.mjs`:
+
+```js
+import {
+  UA, CACHE_SECONDS, parseRsn, pickOrigin, cacheKeyUrl, upstreamUrl,
+} from './lib.mjs';
+
 function corsHeaders(request) {
-  const origin = request.headers.get('Origin') || '';
-  const allow = ALLOWED_ORIGINS.includes(origin) ? origin : ALLOWED_ORIGINS[0];
   return {
-    'Access-Control-Allow-Origin': allow,
+    'Access-Control-Allow-Origin': pickOrigin(request.headers.get('Origin') || ''),
     'Access-Control-Allow-Methods': 'GET, OPTIONS',
     'Access-Control-Max-Age': '86400',
     'Vary': 'Origin',
@@ -1198,14 +1311,12 @@ export default {
       return json({ code: 'METHOD_NOT_ALLOWED' }, 405, request);
     }
 
-    const url = new URL(request.url);
-    const match = url.pathname.match(/^\/player\/([A-Za-z0-9 _-]{1,12})$/);
-    if (!match) {
+    const rsn = parseRsn(new URL(request.url).pathname);
+    if (rsn === null) {
       return json({ code: 'BAD_REQUEST', error: 'Expected /player/{rsn}' }, 400, request);
     }
-    const rsn = match[1];
 
-    const cacheKey = new Request(`https://cache.invalid/player/${encodeURIComponent(rsn)}`);
+    const cacheKey = new Request(cacheKeyUrl(rsn));
     const cache = caches.default;
     const cached = await cache.match(cacheKey);
     if (cached) {
@@ -1222,7 +1333,7 @@ export default {
 
     let upstream;
     try {
-      upstream = await fetch(`${UPSTREAM}/${encodeURIComponent(rsn)}/${GAMEMODE}`, {
+      upstream = await fetch(upstreamUrl(rsn), {
         headers: { 'User-Agent': UA, Accept: 'application/json' },
       });
     } catch (err) {
@@ -1252,7 +1363,7 @@ export default {
 };
 ```
 
-- [ ] **Step 2: Write the Worker config**
+- [ ] **Step 6: Write the Worker config**
 
 Create `worker/wrangler.toml`:
 
@@ -1263,7 +1374,7 @@ compatibility_date = "2026-08-13"
 workers_dev = true
 ```
 
-- [ ] **Step 3: Verify it runs locally**
+- [ ] **Step 7: Verify it runs locally**
 
 Run from the `worker/` directory:
 
@@ -1279,7 +1390,7 @@ curl -s -i -H "Origin: http://localhost:8080" "http://localhost:8787/player/Nubl
 
 Expected: HTTP 403, an `Access-Control-Allow-Origin: http://localhost:8080` header, and body `{"code":"NO_USER_DATA","error":"No user data found."}`. The 403 is correct — it proves the upstream is reached and the CORS header is now present where it previously was not.
 
-- [ ] **Step 4: Verify the bad-path guard**
+- [ ] **Step 8: Verify the bad-path guard**
 
 ```bash
 curl -s "http://localhost:8787/player/way-too-long-name-here"
@@ -1287,7 +1398,7 @@ curl -s "http://localhost:8787/player/way-too-long-name-here"
 
 Expected: `{"code":"BAD_REQUEST","error":"Expected /player/{rsn}"}`
 
-- [ ] **Step 5: Deploy**
+- [ ] **Step 9: Deploy**
 
 Run from `worker/`:
 
@@ -1300,7 +1411,8 @@ Record the deployed URL from the output. Update `PROXY_BASE` in `src/config.mjs`
 - [ ] **Step 6: Commit**
 
 ```bash
-git add worker/src/index.mjs worker/wrangler.toml src/config.mjs
+git add worker/src/lib.mjs worker/src/index.mjs worker/wrangler.toml \
+        test/worker-lib.test.mjs src/config.mjs
 git commit -m "feat: add Cloudflare Worker CORS proxy for WikiSync"
 ```
 
@@ -1481,15 +1593,117 @@ git commit -m "feat: add WikiSync client with cache and offline fallback"
 
 ### Task 10: Page shell and app wiring
 
+The milestone arithmetic is real logic, so it lives in its own module with unit
+tests. `src/app.mjs` is then pure DOM wiring with nothing left worth testing.
+
 **Files:**
-- Create: `index.html`, `styles.css`, `src/app.mjs`
-- Test: manual (DOM wiring only — all logic is already covered by Tasks 1–9)
+- Create: `src/progress.mjs`, `index.html`, `styles.css`, `src/app.mjs`
+- Test: `test/progress.test.mjs` (milestone maths), plus manual verification of the DOM wiring
 
 **Interfaces:**
 - Consumes: `rankTasks` from `src/ranking.mjs`, `almostThere` from `src/almost-there.mjs`, `fetchPlayer` from `src/wikisync.mjs`, `DEFAULT_WEIGHTS`/`REGION_MILESTONES`/`TROPHY_THRESHOLDS` from `src/config.mjs`
-- Produces: the running application
+- Produces:
+  - `summariseProgress(tasks, completedIds: Set<number>) => { taskCount, points, nextRegionMilestone: number|null, tasksToNextRegion: number|null, nextTrophy: number|null, pointsToNextTrophy: number|null }`
+  - the running application
 
-- [ ] **Step 1: Write the page shell**
+- [ ] **Step 1: Write the failing test for milestone maths**
+
+Create `test/progress.test.mjs`:
+
+```js
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { summariseProgress } from '../src/progress.mjs';
+
+const mk = (id, points) => ({ id, points, tier: 'easy', region: 'Global' });
+
+test('counts completed tasks and their points', () => {
+  const s = summariseProgress([mk(1, 10), mk(2, 200), mk(3, 80)], new Set([1, 2]));
+  assert.equal(s.taskCount, 2);
+  assert.equal(s.points, 210);
+});
+
+test('ignores completed ids that are not real tasks', () => {
+  const s = summariseProgress([mk(1, 10)], new Set([1, 999]));
+  assert.equal(s.taskCount, 1);
+});
+
+test('first region milestone is 50', () => {
+  const s = summariseProgress([], new Set());
+  assert.equal(s.nextRegionMilestone, 50);
+  assert.equal(s.tasksToNextRegion, 50);
+});
+
+test('at exactly 50 tasks the next milestone is 175', () => {
+  const tasks = Array.from({ length: 50 }, (_, i) => mk(i + 1, 10));
+  const s = summariseProgress(tasks, new Set(tasks.map((t) => t.id)));
+  assert.equal(s.nextRegionMilestone, 175);
+  assert.equal(s.tasksToNextRegion, 125);
+});
+
+test('past the last region milestone reports null', () => {
+  const tasks = Array.from({ length: 451 }, (_, i) => mk(i + 1, 10));
+  const s = summariseProgress(tasks, new Set(tasks.map((t) => t.id)));
+  assert.equal(s.nextRegionMilestone, null);
+  assert.equal(s.tasksToNextRegion, null);
+});
+
+test('first trophy threshold is 2000 points', () => {
+  const s = summariseProgress([], new Set());
+  assert.equal(s.nextTrophy, 2000);
+  assert.equal(s.pointsToNextTrophy, 2000);
+});
+
+test('at exactly 2000 points the next trophy is 4000', () => {
+  const s = summariseProgress([mk(1, 2000)], new Set([1]));
+  assert.equal(s.nextTrophy, 4000);
+  assert.equal(s.pointsToNextTrophy, 2000);
+});
+
+test('past the final trophy reports null', () => {
+  const s = summariseProgress([mk(1, 48000)], new Set([1]));
+  assert.equal(s.nextTrophy, null);
+  assert.equal(s.pointsToNextTrophy, null);
+});
+```
+
+- [ ] **Step 2: Run the test to verify it fails**
+
+Run: `npm test`
+Expected: FAIL — `Cannot find module '../src/progress.mjs'`
+
+- [ ] **Step 3: Write the implementation**
+
+Create `src/progress.mjs`:
+
+```js
+import { REGION_MILESTONES, TROPHY_THRESHOLDS } from './config.mjs';
+
+/** Completed-task and point totals, with distance to the next two milestones. */
+export function summariseProgress(tasks, completedIds) {
+  const done = tasks.filter((t) => completedIds.has(t.id));
+  const points = done.reduce((sum, t) => sum + t.points, 0);
+
+  const nextRegionMilestone = REGION_MILESTONES.find((m) => m > done.length) ?? null;
+  const nextTrophy = TROPHY_THRESHOLDS.find((m) => m > points) ?? null;
+
+  return {
+    taskCount: done.length,
+    points,
+    nextRegionMilestone,
+    tasksToNextRegion: nextRegionMilestone === null ? null : nextRegionMilestone - done.length,
+    nextTrophy,
+    pointsToNextTrophy: nextTrophy === null ? null : nextTrophy - points,
+  };
+}
+```
+
+- [ ] **Step 4: Run the test to verify it passes**
+
+Run: `npm test`
+Expected: PASS — 91 tests total
+
+- [ ] **Step 5: Write the page shell**
 
 Create `index.html`:
 
@@ -1545,7 +1759,7 @@ Create `index.html`:
 </html>
 ```
 
-- [ ] **Step 2: Write minimal styles**
+- [ ] **Step 6: Write minimal styles**
 
 Create `styles.css`:
 
@@ -1569,7 +1783,7 @@ input[type=range] { vertical-align: middle; }
 @media (max-width: 480px) { body { padding: .5rem; } }
 ```
 
-- [ ] **Step 3: Write the app wiring**
+- [ ] **Step 7: Write the app wiring**
 
 Create `src/app.mjs`:
 
@@ -1577,7 +1791,8 @@ Create `src/app.mjs`:
 import { rankTasks } from './ranking.mjs';
 import { almostThere } from './almost-there.mjs';
 import { fetchPlayer } from './wikisync.mjs';
-import { DEFAULT_WEIGHTS, REGION_MILESTONES, TROPHY_THRESHOLDS } from './config.mjs';
+import { DEFAULT_WEIGHTS } from './config.mjs';
+import { summariseProgress } from './progress.mjs';
 
 const ALL_REGIONS = ['Global', 'Misthalin', 'Havenhythe', 'Karamja', 'Asgarnia',
   'Kandarin', 'Fremennik', 'Wilderness', 'Desert', 'Morytania', 'Tirannwn', 'Anachronia'];
@@ -1625,16 +1840,17 @@ function context() {
 }
 
 function renderProgress(ctx) {
-  const done = tasks.filter((t) => ctx.completedIds.has(t.id));
-  const points = done.reduce((a, t) => a + t.points, 0);
-  const nextRegion = REGION_MILESTONES.find((m) => m > done.length);
-  const nextTrophy = TROPHY_THRESHOLDS.find((m) => m > points);
+  const s = summariseProgress(tasks, ctx.completedIds);
   $('progress').hidden = false;
   $('progress').innerHTML =
-    `<h2>Progress</h2><p><strong>${done.length}</strong> tasks, ` +
-    `<strong>${points.toLocaleString()}</strong> points.<br>` +
-    (nextRegion ? `Next region unlock in ${nextRegion - done.length} tasks. ` : 'All regions unlocked. ') +
-    (nextTrophy ? `Next trophy in ${(nextTrophy - points).toLocaleString()} points.` : 'All trophies earned.') +
+    `<h2>Progress</h2><p><strong>${s.taskCount}</strong> tasks, ` +
+    `<strong>${s.points.toLocaleString()}</strong> points.<br>` +
+    (s.tasksToNextRegion === null
+      ? 'All regions unlocked. '
+      : `Next region unlock in ${s.tasksToNextRegion} tasks. `) +
+    (s.pointsToNextTrophy === null
+      ? 'All trophies earned.'
+      : `Next trophy in ${s.pointsToNextTrophy.toLocaleString()} points.`) +
     `</p>`;
 }
 
@@ -1730,7 +1946,7 @@ async function init() {
 init();
 ```
 
-- [ ] **Step 4: Serve and verify manually**
+- [ ] **Step 8: Serve and verify manually**
 
 ```bash
 npx http-server -p 8080 .
@@ -1745,7 +1961,7 @@ Open `http://localhost:8080`. Verify:
 - [ ] **Step 5: Commit**
 
 ```bash
-git add index.html styles.css src/app.mjs
+git add src/progress.mjs test/progress.test.mjs index.html styles.css src/app.mjs
 git commit -m "feat: add app shell, ranking UI and almost-there panel"
 ```
 
@@ -1833,8 +2049,9 @@ jobs:
 
 - [ ] **Step 3: Push to GitHub**
 
+The branch is already named `main`.
+
 ```bash
-git branch -M main
 git remote add origin https://github.com/Nubles/Equilibrium_League_Task_Tracker.git
 git push -u origin main
 ```
@@ -1891,6 +2108,13 @@ there" → Task 7. Mandatory proxy with caching and honest User-Agent → Task 8
 Task 9 (fallback) and Task 10 (guidance). Region picker for the unresolved
 question → Task 10, resolved in Task 11 Step 5. Testing requirements → every
 task. Out-of-scope items are absent, as intended.
+
+**Pre-flight amendment (2026-08-13).** Tasks 8 and 10 originally carried no
+automated tests. Their pure logic — the Worker's path parsing, CORS origin
+selection and cache keys, and the app's milestone arithmetic — was extracted into
+`worker/src/lib.mjs` and `src/progress.mjs` and unit-tested. No network is
+involved, so the no-network constraint still holds. Only genuinely untestable
+DOM wiring and live deployment remain as manual steps.
 
 **Known gap, accepted.** The spec lists "degrade to manual level entry and manual
 task ticking" if the wiki withdraws access. Tasks 9 and 10 implement the
