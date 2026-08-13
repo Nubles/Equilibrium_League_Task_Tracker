@@ -465,7 +465,43 @@ test('records other requirements as text plus a boolean', () => {
 test('ids are numbers', () => {
   assert.equal(typeof byId[482].id, 'number');
 });
+
+// Strictness. These rows are written inline rather than added to the shared
+// fixture, because a malformed row in the fixture would break every test above.
+
+test('throws on an unknown tier', () => {
+  assert.throws(() => parseTasks(
+    '{{League2TaskRow|N|D|s=|other=|tier=legendary|region=Global|id=1}}'), /tier/i);
+});
+
+test('throws on an unknown named parameter', () => {
+  assert.throws(() => parseTasks(
+    '{{League2TaskRow|N|D|s=|other=|tier=easy|region=Global|id=1|bogus=yes}}'), /bogus/);
+});
+
+test('throws when a positional field is missing', () => {
+  assert.throws(() => parseTasks(
+    '{{League2TaskRow|N|s=|other=|tier=easy|region=Global|id=1}}'), /positional/i);
+});
+
+test('accepts the clue parameter used by 42 real rows', () => {
+  const [t] = parseTasks(
+    '{{League2TaskRow|N|D|s=|other=|tier=easy|region=Global|id=102|clue=yes}}');
+  assert.equal(t.id, 102);
+  assert.equal(t.name, 'N');
+  assert.equal(t.description, 'D');
+});
+
+test('accepts id 0, which the Leagues tutorial task really uses', () => {
+  const [t] = parseTasks(
+    '{{League2TaskRow|N|D|s=|other=|tier=easy|region=Misthalin|id=0}}');
+  assert.equal(t.id, 0);
+});
 ```
+
+Verified against the live page: all 1,152 rows yield exactly 2 positional fields
+and use only the seven parameters in `NAMED_PARAMS`, so none of these throws can
+fire on today's data.
 
 - [ ] **Step 3: Run the test to verify it fails**
 
@@ -487,10 +523,14 @@ export const TIER_POINTS = {
 const ROW_RE = /^\{\{League2TaskRow\|(.*)\}\}\s*$/gm;
 const SKILLREQ_RE = /\{\{Skillreq\|([A-Za-z ]+)\|(\d+)/g;
 
-// Only these are named parameters. Matching against a fixed set rather than a
-// generic `key=` pattern stops a description containing "=" being misread as
-// a named parameter and silently dropped from the positional list.
-const NAMED_PARAMS = new Set(['s', 'other', 'tier', 'region', 'blessingTask', 'id']);
+// Every top-level parameter the row template uses. Matching against a fixed set
+// rather than a generic `key=` pattern stops a description containing "=" being
+// misread as a named parameter and silently dropped from the positional list.
+//
+// `clue` appears on 42 clue-scroll rows. `pic` is deliberately absent: it only
+// ever occurs nested inside {{Skillreq|Total level|500|pic=Statistics.png}}, so
+// splitTopLevel keeps it inside the `s` field and it is never a top-level param.
+const NAMED_PARAMS = new Set(['s', 'other', 'tier', 'region', 'blessingTask', 'id', 'clue']);
 
 function parseSkills(raw) {
   const out = [];
@@ -500,12 +540,21 @@ function parseSkills(raw) {
   return out;
 }
 
-/** Parse the raw wikitext of Equilibrium League/Tasks into task records. */
+/**
+ * Parse the raw wikitext of Equilibrium League/Tasks into task records.
+ *
+ * Structurally unexpected rows throw rather than being skipped or defaulted.
+ * The only caller is the build script, so a change to the wiki's row format
+ * surfaces loudly at build time instead of silently shipping a corrupted
+ * tasks.json. Every error names the offending row id.
+ */
 export function parseTasks(wikitext) {
   const tasks = [];
 
   for (const rowMatch of wikitext.matchAll(ROW_RE)) {
-    const fields = splitTopLevel(rowMatch[1]);
+    const raw = rowMatch[1];
+    const where = (raw.match(/\|id=(\d+)/) || [, '?'])[1];
+    const fields = splitTopLevel(raw);
     const positional = [];
     const named = {};
 
@@ -514,13 +563,28 @@ export function parseTasks(wikitext) {
       const key = eq === -1 ? null : field.slice(0, eq).trim();
       if (key && NAMED_PARAMS.has(key)) {
         named[key] = field.slice(eq + 1);
+      } else if (key && /^[A-Za-z][A-Za-z0-9]*$/.test(key)) {
+        throw new Error(`Unknown parameter "${key}" in task row id=${where}`);
       } else {
         positional.push(field);
       }
     }
 
+    if (positional.length !== 2) {
+      throw new Error(
+        `Expected 2 positional fields, found ${positional.length}, in task row id=${where}`);
+    }
+
     const tier = (named.tier || '').trim();
-    if (!TIER_POINTS[tier]) continue;
+    if (!TIER_POINTS[tier]) {
+      throw new Error(`Unknown tier "${tier}" in task row id=${where}`);
+    }
+
+    // Guarded so a missing id cannot silently become 0, which is a real id:
+    // the Leagues tutorial task is genuinely id=0.
+    if (!/^\d+$/.test((named.id || '').trim())) {
+      throw new Error(`Missing or non-numeric id in task row: ${raw.slice(0, 80)}`);
+    }
 
     const otherText = stripMarkup(named.other || '');
 
@@ -545,7 +609,7 @@ export function parseTasks(wikitext) {
 - [ ] **Step 5: Run the test to verify it passes**
 
 Run: `npm test`
-Expected: PASS — 31 tests total
+Expected: PASS — 36 tests total
 
 - [ ] **Step 6: Commit**
 
@@ -635,10 +699,11 @@ test('total points on the board is 109380', () => {
   assert.equal(tasks.reduce((a, t) => a + t.points, 0), 109380);
 });
 
+// Note `>= 0`, not `> 0`: the Leagues tutorial task genuinely has id=0.
 test('every task has a unique numeric id', () => {
   const ids = new Set(tasks.map((t) => t.id));
   assert.equal(ids.size, 1152);
-  assert.ok(tasks.every((t) => Number.isInteger(t.id) && t.id > 0));
+  assert.ok(tasks.every((t) => Number.isInteger(t.id) && t.id >= 0));
 });
 
 test('every task has a known region', () => {
@@ -665,7 +730,7 @@ test('no task has an empty name', () => {
 - [ ] **Step 4: Run the tests**
 
 Run: `npm test`
-Expected: PASS — 39 tests total
+Expected: PASS — 44 tests total
 
 - [ ] **Step 5: Commit**
 
@@ -802,7 +867,7 @@ export function meetsRequirements(task, levels) {
 - [ ] **Step 4: Run the test to verify it passes**
 
 Run: `npm test`
-Expected: PASS — 51 tests total
+Expected: PASS — 56 tests total
 
 - [ ] **Step 5: Commit**
 
@@ -1054,7 +1119,7 @@ export function rankTasks(tasks, ctx) {
 - [ ] **Step 5: Run the test to verify it passes**
 
 Run: `npm test`
-Expected: PASS — 66 tests total
+Expected: PASS — 71 tests total
 
 - [ ] **Step 6: Commit**
 
@@ -1222,7 +1287,7 @@ export function almostThere(tasks, ctx, maxGap = 3) {
 - [ ] **Step 4: Run the test to verify it passes**
 
 Run: `npm test`
-Expected: PASS — 74 tests total
+Expected: PASS — 79 tests total
 
 - [ ] **Step 5: Commit**
 
@@ -1364,7 +1429,7 @@ export function upstreamUrl(rsn) {
 - [ ] **Step 4: Run the test to verify it passes**
 
 Run: `npm test`
-Expected: PASS — 85 tests total
+Expected: PASS — 90 tests total
 
 - [ ] **Step 5: Write the Worker**
 
@@ -1669,7 +1734,7 @@ export async function fetchPlayer(rsn, { fetchImpl = fetch, storage } = {}) {
 - [ ] **Step 4: Run the test to verify it passes**
 
 Run: `npm test`
-Expected: PASS — 91 tests total
+Expected: PASS — 96 tests total
 
 - [ ] **Step 5: Commit**
 
@@ -1790,7 +1855,7 @@ export function summariseProgress(tasks, completedIds) {
 - [ ] **Step 4: Run the test to verify it passes**
 
 Run: `npm test`
-Expected: PASS — 99 tests total
+Expected: PASS — 104 tests total
 
 - [ ] **Step 5: Write the page shell**
 
