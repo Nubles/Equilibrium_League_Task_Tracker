@@ -1,0 +1,8 @@
+{{League2TaskRow|Complete the base camp tutorial on Anachronia.|Complete the [[Anachronia base camp|base camp]] tutorial.|s=|other=|tier=easy|region=Anachronia|id=482}}
+{{League2TaskRow|Surge under the spine on Anachronia.|[[Surge]] under the [[Spine (Anachronia Agility Course)|spine]] on Anachronia|s={{Skillreq|Agility|5}}|other=|tier=easy|region=Anachronia|id=484}}
+{{League2TaskRow|Complete the quest: Raksha, the Shadow Colossus.|Complete [[Raksha, the Shadow Colossus (quest)|Raksha, the Shadow Colossus]] quest.|s=''See quest page''|other=|tier=easy|region=Anachronia|id=486}}
+{{League2TaskRow|Defeat a cockatrice in the Fremennik Province.|Defeat a [[cockatrice]] in the [[Fremennik Province]].|s={{Skillreq|Slayer|25}}|other=A [[mirror shield]]|tier=easy|region=Fremennik|blessingTask=yes|id=359}}
+{{League2TaskRow|Reach a total level of 500.|Reach a [[total level]] of 500.|s={{Skillreq|Total level|500|pic=Statistics.png}}|other=|tier=medium|region=Global|id=9001}}
+{{League2TaskRow|Reach combat level 152.|Reach [[combat level]] 152.|s={{Skillreq|Combat|152}}|other=|tier=master|region=Global|id=9002}}
+{{League2TaskRow|Craft a fake task with two skills.|Do [[a thing]] requiring two skills.|s={{Skillreq|Herblore|75}}{{Skillreq|Farming|60}}|other=875 [[coins]]|tier=hard|region=Misthalin|id=9003}}
+{{League2TaskRow|An elite task with items.|Bring [[Logs]] of any kind.|s={{Skillreq|Firemaking|90}}|other=[[Logs]] of any kind|tier=elite|region=Desert|id=9004}}
