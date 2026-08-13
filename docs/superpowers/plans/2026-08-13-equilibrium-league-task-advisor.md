@@ -2012,8 +2012,9 @@ function renderTasks(ctx) {
   $('task-list').innerHTML = '';
 
   if (ranked.length === 0) {
-    $('task-list').innerHTML =
-      '<li>No available tasks. Add your levels above, or unlock more regions.</li>';
+    const empty = document.createElement('li');
+    empty.textContent = 'No available tasks. Add your levels above, or unlock more regions.';
+    $('task-list').append(empty);
     return;
   }
 
