@@ -24,6 +24,11 @@ test('Combat is read when present', () => {
   assert.equal(effectiveLevel('Combat', { ...levels, Combat: 100 }), 100);
 });
 
+test('"Combat level" is an alias for Combat', () => {
+  assert.equal(effectiveLevel('Combat level', { ...levels, Combat: 100 }), 100);
+  assert.equal(effectiveLevel('Combat level', levels), null);
+});
+
 test('Total level excludes Combat pseudo-skill', () => {
   assert.equal(effectiveLevel('Total level', { ...levels, Combat: 100 }), 210);
 });

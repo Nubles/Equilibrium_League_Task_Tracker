@@ -1,4 +1,6 @@
-const PSEUDO = new Set(['Total level', 'Combat']);
+// Skills that are computed or derived, not fetched from real data.
+// Combat level is an alternate wiki spelling for Combat.
+const PSEUDO = new Set(['Total level', 'Combat', 'Combat level']);
 
 /**
  * Resolve a requirement's skill name against a player's level map.
@@ -13,7 +15,7 @@ export function effectiveLevel(skill, levels) {
       .filter(([name, lvl]) => !PSEUDO.has(name) && typeof lvl === 'number')
       .reduce((sum, [, lvl]) => sum + lvl, 0);
   }
-  if (skill === 'Combat') {
+  if (skill === 'Combat' || skill === 'Combat level') {
     return typeof levels.Combat === 'number' ? levels.Combat : null;
   }
   return typeof levels[skill] === 'number' ? levels[skill] : 1;

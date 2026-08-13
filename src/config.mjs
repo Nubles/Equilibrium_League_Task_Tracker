@@ -1,6 +1,3 @@
-// Replace after Task 9 with the deployed Worker URL.
-export const PROXY_BASE = 'https://eq-league-proxy.workers.dev';
-
 export const DEFAULT_WEIGHTS = {
   // Relative time cost of a tier, versus an easy task.
   base: { easy: 1, medium: 2.5, hard: 6, elite: 15, master: 40 },
