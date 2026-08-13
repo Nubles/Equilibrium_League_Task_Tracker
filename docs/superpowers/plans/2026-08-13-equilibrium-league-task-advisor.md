@@ -2017,22 +2017,43 @@ function renderTasks(ctx) {
     return;
   }
 
+  // Built with textContent rather than innerHTML: task names and requirements
+  // come from the wiki, and 6 real fields already contain "&" (for example
+  // "Defeat Zemouregal & Vorkath"). Interpolating those into markup would be
+  // wrong today and unsafe if a future edit ever introduced a tag.
   for (const t of ranked) {
     const li = document.createElement('li');
+
+    const name = document.createElement('div');
+    name.className = 'task-name';
+    name.textContent = t.name;
+
+    const meta = document.createElement('div');
+    meta.className = 'task-meta';
+    const bits = [t.tier, `${t.points} pts`, t.region];
+    if (t.blessing) bits.push('blessing');
+    if (t.hasOther) bits.push(`needs: ${t.otherText}`);
+    meta.textContent = bits.join(' · ');
+
+    const why = document.createElement('details');
+    why.className = 'task-why';
+    const summary = document.createElement('summary');
+    summary.textContent = 'Why this rank?';
+    const reasons = document.createElement('ul');
+    for (const line of t.breakdown) {
+      const item = document.createElement('li');
+      item.textContent = line;
+      reasons.append(item);
+    }
+    why.append(summary, reasons);
+
     const done = document.createElement('button');
     done.type = 'button';
     done.textContent = 'Done';
     done.addEventListener('click', () => commit(toggleTask(state, t.id)));
 
     const body = document.createElement('div');
-    body.innerHTML =
-      `<div class="task-name">${t.name}</div>` +
-      `<div class="task-meta">${t.tier} &middot; ${t.points} pts &middot; ${t.region}` +
-      `${t.blessing ? ' &middot; blessing' : ''}` +
-      `${t.hasOther ? ` &middot; needs: ${t.otherText}` : ''}</div>` +
-      '<details class="task-why"><summary>Why this rank?</summary><ul>' +
-      t.breakdown.map((b) => `<li>${b}</li>`).join('') + '</ul></details>';
-
+    body.append(name, meta, why);
     li.append(body, done);
     $('task-list').append(li);
   }
@@ -2040,10 +2061,23 @@ function renderTasks(ctx) {
 
 function renderAlmost(ctx) {
   const groups = almostThere(tasks, ctx).slice(0, 10);
-  $('almost-list').innerHTML = groups.map((g) =>
-    `<li><strong>${g.skill} ${g.have} &rarr; ${g.need}</strong> unlocks ` +
-    `${g.taskCount} task${g.taskCount === 1 ? '' : 's'} worth ${g.totalPoints} points</li>`
-  ).join('') || '<li>Nothing within 3 levels.</li>';
+  $('almost-list').innerHTML = '';
+
+  if (groups.length === 0) {
+    const li = document.createElement('li');
+    li.textContent = 'Nothing within 3 levels.';
+    $('almost-list').append(li);
+    return;
+  }
+
+  for (const g of groups) {
+    const li = document.createElement('li');
+    const head = document.createElement('strong');
+    head.textContent = `${g.skill} ${g.have} → ${g.need}`;
+    li.append(head,
+      ` unlocks ${g.taskCount} task${g.taskCount === 1 ? '' : 's'} worth ${g.totalPoints} points`);
+    $('almost-list').append(li);
+  }
 }
 
 function render() {
@@ -2077,9 +2111,15 @@ function wireBackup() {
       + (unknown ? `, ignored ${unknown} unrecognised id${unknown === 1 ? '' : 's'}.` : '.'));
   });
 
+  // Both clipboard handlers need a failure path. The API is undefined outside a
+  // secure context and rejects on a denied permission — mundane, not adversarial.
   $('export').addEventListener('click', async () => {
-    await navigator.clipboard.writeText(exportState(state));
-    setStatus('Copied your data to the clipboard.');
+    try {
+      await navigator.clipboard.writeText(exportState(state));
+      setStatus('Copied your data to the clipboard.');
+    } catch {
+      setStatus('Could not write to the clipboard. Browsers block it outside HTTPS.', 'error');
+    }
   });
 
   $('import').addEventListener('click', async () => {
@@ -2095,8 +2135,16 @@ function wireBackup() {
 }
 
 async function init() {
-  const res = await fetch('data/tasks.json');
-  tasks = (await res.json()).tasks;
+  // The app is meaningless without the dataset, so fail visibly rather than
+  // leaving an empty page and an unhandled rejection in the console.
+  try {
+    const res = await fetch('data/tasks.json');
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    tasks = (await res.json()).tasks;
+  } catch (err) {
+    setStatus(`Could not load task data (${err.message}). Try reloading.`, 'error');
+    return;
+  }
 
   state = loadState(localStorage);
   renderSkills();
