@@ -28,3 +28,15 @@ test('preserves empty fields', () => {
 test('returns single element when no pipes', () => {
   assert.deepEqual(splitTopLevel('abc'), ['abc']);
 });
+
+test('throws on an unexpected closing bracket', () => {
+  assert.throws(() => splitTopLevel('a]]|b|c'), /Unbalanced/);
+});
+
+test('throws on an unclosed opening bracket', () => {
+  assert.throws(() => splitTopLevel('{{a|b|c'), /Unbalanced/);
+});
+
+test('throws on mismatched bracket types', () => {
+  assert.throws(() => splitTopLevel('[[foo}}|bar'), /Mismatched/);
+});
