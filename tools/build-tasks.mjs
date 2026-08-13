@@ -23,18 +23,24 @@ if (tasks.length !== EXPECTED_TASKS) {
 // Rewrite only when the task data itself changed. `generatedAt` alone would
 // otherwise make every run produce a diff, so the weekly refresh workflow would
 // commit a no-op change each week and bury real changes in the noise.
+let unchanged = false;
 if (existsSync(OUT)) {
   const current = JSON.parse(readFileSync(OUT, 'utf8'));
-  if (JSON.stringify(current.tasks) === JSON.stringify(tasks)) {
-    console.log(`No change: ${tasks.length} tasks already up to date.`);
-    process.exit(0);
-  }
+  unchanged = JSON.stringify(current.tasks) === JSON.stringify(tasks);
 }
 
-mkdirSync(new URL('../data/', import.meta.url), { recursive: true });
-writeFileSync(
-  OUT,
-  JSON.stringify({ generatedAt: new Date().toISOString(), source: SOURCE, tasks }, null, 2),
-);
+// The script ends naturally on both paths rather than calling process.exit(0)
+// on the no-change branch: stdout to a pipe is asynchronous, and process.exit
+// does not flush it, so the weekly GitHub Action's happy-path log could go
+// missing entirely.
+if (unchanged) {
+  console.log(`No change: ${tasks.length} tasks already up to date.`);
+} else {
+  mkdirSync(new URL('../data/', import.meta.url), { recursive: true });
+  writeFileSync(
+    OUT,
+    JSON.stringify({ generatedAt: new Date().toISOString(), source: SOURCE, tasks }, null, 2),
+  );
 
-console.log(`Wrote ${tasks.length} tasks to data/tasks.json`);
+  console.log(`Wrote ${tasks.length} tasks to data/tasks.json`);
+}

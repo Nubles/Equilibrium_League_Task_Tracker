@@ -67,8 +67,8 @@ export function scoreTask(task, ctx) {
   // can check the arithmetic, so it has to actually add up.
   breakdown.push(
     blessing > 1
-      ? `Score ${score.toFixed(1)} = value ${value.toFixed(0)} / effort ${effort.toFixed(2)} x ${blessing} blessing`
-      : `Score ${score.toFixed(1)} = value ${value.toFixed(0)} / effort ${effort.toFixed(2)}`);
+      ? `Score ${score.toFixed(1)} = value ${value.toFixed(1)} / effort ${effort.toFixed(2)} x ${blessing} blessing`
+      : `Score ${score.toFixed(1)} = value ${value.toFixed(1)} / effort ${effort.toFixed(2)}`);
 
   return { score, effort, value, breakdown };
 }

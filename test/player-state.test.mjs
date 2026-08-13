@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   SKILLS, ENTERABLE, MAX_LEVEL, emptyState, setLevel, toggleTask, setRegions,
-  parseTaskIds, exportState, importState, loadState, saveState,
+  parseTaskIds, exportState, importState, parseState, loadState, saveState,
 } from '../src/player-state.mjs';
 
 function memStorage(seed) {
@@ -117,6 +117,30 @@ test('export then import round-trips', () => {
   s = toggleTask(s, 482);
   s = setRegions(s, ['Desert']);
   assert.deepEqual(importState(exportState(s)), s);
+});
+
+// The Import button must reject anything that is not shaped like an exported
+// state. Unlike importState (below), which loadState uses to salvage what it
+// can from corrupted localStorage, parseState refuses to silently manufacture
+// emptyState() from valid-but-unrelated JSON - that would wipe every
+// hand-entered level and completion with a success message and no undo.
+test('parseState throws for junk JSON but succeeds on an exportState round-trip', () => {
+  for (const junk of ['{}', '[]', 'null', '123', '"hello"', '{"foo":1}']) {
+    assert.throws(() => parseState(junk), `expected parseState to throw for ${junk}`);
+  }
+  let s = setLevel(emptyState(), 'Slayer', 73);
+  s = toggleTask(s, 482);
+  s = setRegions(s, ['Desert']);
+  assert.deepEqual(parseState(exportState(s)), s);
+});
+
+// loadState's salvage behaviour must stay exactly as permissive as before:
+// importState is not the function that changed, parseState is a new, stricter
+// sibling used only by the Import button.
+test('importState (permissive) still returns emptyState() for junk', () => {
+  for (const junk of ['{}', '[]', 'null', '123', '"hello"', '{"foo":1}']) {
+    assert.deepEqual(importState(junk), emptyState(), `expected emptyState() for ${junk}`);
+  }
 });
 
 test('loadState returns empty state when storage is empty', () => {

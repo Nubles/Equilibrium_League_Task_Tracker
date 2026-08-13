@@ -1,24 +1,12 @@
+import { SKILLS, ENTERABLE } from './config.mjs';
+
 const KEY = 'eqleague:state';
 
-/**
- * The 29 real skills, spelled exactly as the wiki task requirements spell them.
- * A mismatch here would silently fail to satisfy requirements, so this list is
- * taken from the parsed dataset rather than typed from memory.
- */
-export const SKILLS = [
-  'Agility', 'Archaeology', 'Attack', 'Constitution', 'Construction', 'Cooking',
-  'Crafting', 'Defence', 'Divination', 'Dungeoneering', 'Farming', 'Firemaking',
-  'Fishing', 'Fletching', 'Herblore', 'Hunter', 'Invention', 'Magic', 'Mining',
-  'Necromancy', 'Prayer', 'Ranged', 'Runecrafting', 'Slayer', 'Smithing',
-  'Strength', 'Summoning', 'Thieving', 'Woodcutting',
-];
-
-/**
- * Combat is not a skill, but it gates 7 tasks and cannot be derived reliably
- * here, so the player enters it alongside the skills. `levels.Combat` is what
- * src/levels.mjs reads for both the "Combat" and "Combat level" requirements.
- */
-export const ENTERABLE = [...SKILLS, 'Combat'];
+// Re-exported so this module's existing public surface (and everything that
+// imports SKILLS/ENTERABLE from here) keeps working unchanged. The values now
+// live in config.mjs, which levels.mjs also needs and which imports nothing,
+// so keeping them there avoids a cycle.
+export { SKILLS, ENTERABLE };
 
 export const MIN_LEVEL = 1;
 // 152 rather than 120: Invention reaches 150 and combat level reaches 152.
@@ -96,6 +84,27 @@ export function importState(text) {
   }
 
   return state;
+}
+
+/**
+ * Parse text that must actually be an exported state, rejecting anything else.
+ * importState above is deliberately permissive (loadState uses it to salvage
+ * whatever it can from corrupted localStorage), but that same permissiveness
+ * is wrong for the Import button: pasting `{}`, `123`, or an unrelated object
+ * would silently produce emptyState() and wipe the player's real data. This
+ * throws unless the parsed value is a non-null, non-array object that carries
+ * at least one of the three state keys, then delegates to importState for the
+ * same sanitising it already does.
+ */
+export function parseState(text) {
+  const raw = JSON.parse(text);
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new Error('Not an exported state.');
+  }
+  if (!('levels' in raw) && !('completedIds' in raw) && !('regions' in raw)) {
+    throw new Error('Not an exported state.');
+  }
+  return importState(text);
 }
 
 export function loadState(storage) {

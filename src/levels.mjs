@@ -1,6 +1,4 @@
-// Skills that are computed or derived, not fetched from real data.
-// Combat level is an alternate wiki spelling for Combat.
-const PSEUDO = new Set(['Total level', 'Combat', 'Combat level']);
+import { SKILLS } from './config.mjs';
 
 /**
  * Resolve a requirement's skill name against a player's level map.
@@ -8,12 +6,16 @@ const PSEUDO = new Set(['Total level', 'Combat', 'Combat level']);
  */
 export function effectiveLevel(skill, levels) {
   if (skill === 'Total level') {
-    // Numeric guard matches the single-skill branch below. Without it a stray
-    // non-numeric entry would turn `sum + lvl` into string concatenation and
-    // silently corrupt every Total-level comparison.
-    return Object.entries(levels)
-      .filter(([name, lvl]) => !PSEUDO.has(name) && typeof lvl === 'number')
-      .reduce((sum, [, lvl]) => sum + lvl, 0);
+    // Sum over the 29 real skills, not just the ones present in `levels`. A
+    // missing skill floors at 1 everywhere else in this file (see the
+    // single-skill branch below), so Total level must floor each unentered
+    // skill at 1 too - otherwise it under-reports and hides Total-level-gated
+    // tasks a player genuinely qualifies for. This guard intentionally
+    // duplicates the one below rather than sharing a helper: the two floor at
+    // different values (1 here per summand, vs null for Combat), and that
+    // difference must stay visible at each call site.
+    return SKILLS.reduce(
+      (sum, s) => sum + (typeof levels[s] === 'number' ? levels[s] : 1), 0);
   }
   if (skill === 'Combat' || skill === 'Combat level') {
     return typeof levels.Combat === 'number' ? levels.Combat : null;

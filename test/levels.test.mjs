@@ -12,8 +12,9 @@ test('missing skill counts as level 1', () => {
   assert.equal(effectiveLevel('Runecrafting', levels), 1);
 });
 
-test('Total level sums real skills', () => {
-  assert.equal(effectiveLevel('Total level', levels), 210);
+test('Total level sums real skills, flooring unentered ones at 1', () => {
+  // 70 + 60 + 80 for the 3 entered skills, plus 1 for each of the other 26.
+  assert.equal(effectiveLevel('Total level', levels), 236);
 });
 
 test('Combat is null when absent', () => {
@@ -30,7 +31,7 @@ test('"Combat level" is an alias for Combat', () => {
 });
 
 test('Total level excludes Combat pseudo-skill', () => {
-  assert.equal(effectiveLevel('Total level', { ...levels, Combat: 100 }), 210);
+  assert.equal(effectiveLevel('Total level', { ...levels, Combat: 100 }), 236);
 });
 
 test('task with no requirements is always met', () => {
@@ -67,5 +68,16 @@ test('undeterminable requirement reports have as null, not 0', () => {
 });
 
 test('Total level ignores non-numeric entries', () => {
-  assert.equal(effectiveLevel('Total level', { ...levels, note: 'ignore me' }), 210);
+  assert.equal(effectiveLevel('Total level', { ...levels, note: 'ignore me' }), 236);
+});
+
+// Fix for the worst failure mode this app has: a floored-at-1 individual skill
+// but a Total-level sum that only counted skills actually present would
+// under-report Total level and hide tasks the player genuinely qualifies for.
+test('Total level floors every unentered skill at 1, and rises as more are entered', () => {
+  const two = effectiveLevel('Total level', { Attack: 99, Slayer: 99 });
+  assert.equal(two, 225);
+  const three = effectiveLevel('Total level', { Attack: 99, Slayer: 99, Mining: 50 });
+  // Mining rises from the floor of 1 to 50: Total level should rise by 49.
+  assert.equal(three - two, 49);
 });

@@ -111,3 +111,19 @@ test('breakdown arithmetic holds under blessing hunt', () => {
   assert.match(summary, /Score 20\.0/);
   assert.match(summary, /blessing/i);
 });
+
+// At a mid-slider pointsVsCount, value is a fraction (points and countValue
+// blended 50/50). Printing it with .toFixed(0) rounds it away, so the printed
+// operands no longer multiply to the printed score - the whole point of this
+// breakdown line is that a user can check the arithmetic themselves.
+test('summary line operands multiply to the printed score at pointsVsCount 0.5', () => {
+  const ctx = { ...baseCtx, pointsVsCount: 0.5 };
+  const r = scoreTask(mk({ tier: 'easy', points: 11 }), ctx);
+  const summary = r.breakdown[r.breakdown.length - 1];
+  const match = summary.match(/Score (-?[\d.]+) = value (-?[\d.]+) \/ effort (-?[\d.]+)/);
+  assert.ok(match, `summary line did not match expected shape: ${summary}`);
+  const [, printedScore, printedValue, printedEffort] = match.map(Number);
+  assert.ok(
+    Math.abs(printedValue / printedEffort - printedScore) < 0.05,
+    `operands ${printedValue} / ${printedEffort} do not multiply to ${printedScore}`);
+});

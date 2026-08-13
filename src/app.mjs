@@ -5,7 +5,7 @@ import { DEFAULT_WEIGHTS } from './config.mjs';
 import {
   ENTERABLE, MIN_LEVEL, MAX_LEVEL, ALWAYS_UNLOCKED,
   loadState, saveState, setLevel, toggleTask, setRegions,
-  parseTaskIds, exportState, importState,
+  parseTaskIds, exportState, parseState,
 } from './player-state.mjs';
 
 const ALL_REGIONS = ['Global', 'Misthalin', 'Havenhythe', 'Karamja', 'Asgarnia',
@@ -22,7 +22,18 @@ function setStatus(text, kind = '') {
 
 function commit(next) {
   state = next;
-  saveState(localStorage, state);
+  // saveState can throw in exactly the situations loadState already guards
+  // against (blocked site storage, quota exceeded) - setItem and getItem fail
+  // the same way. Left unguarded here, the exception would escape the event
+  // handler that called commit(), skipping render() and leaving the page
+  // looking dead: no re-render, no message, no response to further clicks.
+  try {
+    saveState(localStorage, state);
+  } catch {
+    render();
+    setStatus('Could not save to this browser\'s storage. Your changes will be lost on reload.', 'error');
+    return;
+  }
   render();
 }
 
@@ -184,7 +195,17 @@ function render() {
 
 function wireBackup() {
   $('add-ids').addEventListener('click', () => {
-    const ids = parseTaskIds($('paste-ids').value);
+    const raw = $('paste-ids').value;
+    // parseTaskIds splits on any non-digit run, so pasted exported JSON (e.g.
+    // a Slayer level of 99 next to a real task id 482) gets harvested as task
+    // ids too. This box sits directly under a hint about moving data between
+    // devices, inviting exactly that paste - so refuse anything that looks
+    // like JSON and point the user at the Import button instead.
+    if (raw.includes('{')) {
+      setStatus('That looks like exported data - use the Import button instead.', 'error');
+      return;
+    }
+    const ids = parseTaskIds(raw);
     if (ids.length === 0) {
       setStatus('No task ids found in that text.', 'error');
       return;
@@ -216,7 +237,14 @@ function wireBackup() {
 
   $('import').addEventListener('click', async () => {
     try {
-      commit(importState(await navigator.clipboard.readText()));
+      // parseState, not importState: importState is deliberately permissive
+      // (loadState needs that to salvage corrupted localStorage) and accepts
+      // any valid JSON, silently returning emptyState() for `{}`, `123`, or
+      // an unrelated object. That would wipe every hand-entered level and
+      // completion with a success message and no undo. parseState rejects
+      // anything that isn't shaped like an exported state before this ever
+      // reaches commit().
+      commit(parseState(await navigator.clipboard.readText()));
       renderSkills();
       renderRegions();
       setStatus('Imported from the clipboard.');
@@ -235,6 +263,12 @@ async function init() {
     tasks = (await res.json()).tasks;
   } catch (err) {
     setStatus(`Could not load task data (${err.message}). Try reloading.`, 'error');
+    // Without this, the page still shows the "Your levels and regions" and
+    // "Unlocked regions" headings above two empty divs, plus dead buttons and
+    // a live-looking slider - renderSkills(), renderRegions() and wireBackup()
+    // never ran because there is no task data for them to act on.
+    document.getElementById('setup').hidden = true;
+    document.getElementById('controls').hidden = true;
     return;
   }
 
