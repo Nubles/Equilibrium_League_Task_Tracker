@@ -11,6 +11,11 @@
 ## Global Constraints
 
 - **Node >= 20** — required for the built-in test runner and global `fetch`.
+- **The test script is exactly `node --test`** (bare, no path argument). On Node
+  25 / Windows, `node --test test/` fails with `Cannot find module ...\test` —
+  the directory is treated as the entry script. Bare `node --test` uses built-in
+  auto-discovery and needs no glob, so it behaves identically in PowerShell and
+  bash. Always verify work with `npm test`, never by running a single test file.
 - **Zero runtime dependencies.** No npm packages in `src/`, `tools/`, or `worker/`. `npx wrangler` is used for deployment only and is never imported.
 - **ES modules everywhere.** `.mjs` extension, `"type": "module"` in `package.json`. Every module in `src/` must import cleanly in both Node and a browser.
 - **Tests must never hit the network.** All parser tests run against committed fixtures. Any test that would require a live HTTP call is instead a manual verification step.
@@ -77,7 +82,7 @@ Wiki rows nest pipes inside `[[a|b]]` and `{{Skillreq|X|Y}}`, so `split('|')` co
   "type": "module",
   "engines": { "node": ">=20" },
   "scripts": {
-    "test": "node --test test/",
+    "test": "node --test",
     "build:tasks": "node tools/build-tasks.mjs"
   }
 }
