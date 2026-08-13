@@ -4,9 +4,9 @@
 
 **Goal:** Build a static web app that tells three named players which Equilibrium League task to do next, ranked by value, filtered to what they can actually complete right now.
 
-**Architecture:** A build-time Node script parses the RuneScape wiki's task page into a committed `data/tasks.json`, so the app makes zero wiki requests at runtime. A ~50-line Cloudflare Worker proxies WikiSync (mandatory — that host sends no CORS headers on any path, including OPTIONS preflight). A dependency-free static frontend on GitHub Pages loads the JSON, fetches player state through the proxy, and ranks client-side. Ranking logic lives in plain ES modules imported unchanged by both the browser and the Node test runner, so there is no build step and no bundler.
+**Architecture:** A build-time Node script parses the RuneScape wiki's task page into a committed `data/tasks.json`. A dependency-free static frontend on GitHub Pages loads that JSON, takes the player's levels and completed tasks from local input stored in `localStorage`, and ranks client-side. **The app makes no network requests at runtime** beyond loading its own `data/tasks.json`. Ranking logic lives in plain ES modules imported unchanged by both the browser and the Node test runner, so there is no build step and no bundler.
 
-**Tech Stack:** Node 20+ (built-in `node:test`, built-in `fetch`), vanilla ES modules, zero runtime dependencies, Cloudflare Workers (`npx wrangler`), GitHub Pages.
+**Tech Stack:** Node 20+ (built-in `node:test`, built-in `fetch`), vanilla ES modules, zero runtime dependencies, GitHub Pages.
 
 ## Global Constraints
 
@@ -16,7 +16,7 @@
   the directory is treated as the entry script. Bare `node --test` uses built-in
   auto-discovery and needs no glob, so it behaves identically in PowerShell and
   bash. Always verify work with `npm test`, never by running a single test file.
-- **Zero runtime dependencies.** No npm packages in `src/`, `tools/`, or `worker/`. `npx wrangler` is used for deployment only and is never imported.
+- **Zero runtime dependencies.** No npm packages in `src/` or `tools/`.
 - **ES modules everywhere.** `.mjs` extension, `"type": "module"` in `package.json`. Every module in `src/` must import cleanly in both Node and a browser.
 - **Tests must never hit the network.** All parser tests run against committed fixtures. Any test that would require a live HTTP call is instead a manual verification step.
 - **Point values are exact:** easy 10, medium 30, hard 80, elite 200, master 400.
@@ -24,13 +24,15 @@
 - **Trophy thresholds (league _points_):** 2,000 / 4,000 / 10,000 / 17,000 / 25,000 / 35,000 / 48,000.
 - **Relic thresholds (league _points_):** 10 / 750 / 1,750 / 3,500 / 6,000 / 12,000 / 20,000.
 - **Canonical region names**, exactly as they appear in the wikitext: `Global`, `Misthalin`, `Havenhythe`, `Karamja`, `Asgarnia`, `Kandarin`, `Fremennik`, `Wilderness`, `Desert`, `Morytania`, `Tirannwn`, `Anachronia`.
-- **WikiSync endpoint:** `https://sync.runescape.wiki/runescape/player/{rsn}/LEAGUE_2`
-- **Outbound User-Agent** on every server-side request to a RuneScape host must be descriptive and carry contact details. Never send an anonymous or spoofed UA.
+- **No player-data API is available.** WikiSync returns `403 Please do not use WikiSync in your own projects`. Do not call it, and do not attempt to work around the block by changing the User-Agent, spoofing an origin, or scraping the wiki's rendered page. Jagex's hiscores do not substitute: the main hiscores return the player's *main* account rather than the league save, and the Leagues hiscores publish league points only — no skill levels, no task completions.
+- **The only outbound request in the whole project** is `tools/build-tasks.mjs` fetching the wiki task page, and only when a human runs it. Its User-Agent must be descriptive and carry contact details. Never send an anonymous or spoofed UA.
 - **The dataset must parse to exactly 1,152 tasks.** Any parser change that alters this count is a regression.
 
-## Two deliberate refinements to the approved spec
+## Departures from the approved spec
 
-Both simplify without losing capability. Flagged here so they are not mistaken for drift.
+The first is forced; the other two simplify without losing capability. All are flagged here so they are not mistaken for drift.
+
+0. **WikiSync integration is removed entirely (2026-08-13).** The endpoint now answers `403 Please do not use WikiSync in your own projects` — an explicit, in-band refusal that appeared once a request identified itself honestly as a third-party tool. Alternatives were investigated and all ruled out: Jagex's `index_lite.ws` hiscores work but return the *main* account rather than the league save; `m=hiscore_league` is not a real endpoint; the Leagues hiscores at `rs.runescape.com` are server-rendered and expose league points and rank only, with no skill levels and no completions (verified by network capture — there is no data API, and no skill categories exist). Completed task ids exist nowhere but WikiSync. Manual entry, which the spec already mandated as the required degradation path, therefore becomes the primary path, and the Cloudflare Worker proxy is dropped.
 
 1. **`items: []` becomes `otherText` + `hasOther`.** The spec proposed parsing `other=` into a structured item array. Real values like `875 [[coins]]`, `Materials to make a [[ring of duelling]]`, and `See [[Pineapple Punch]] for ingredients` do not decompose into clean item lists without losing quantities and intent. Ranking only needs "does this require gathering something" (a boolean); the UI only needs readable text. Structured items are YAGNI.
 2. **The "region push" and "trophy push" toggles become one slider.** They are opposite ends of a single axis — count-optimisation versus points-optimisation — so a `pointsVsCount` slider from 0.0 (pure points) to 1.0 (pure count) subsumes both and is strictly more expressive. The blessing multiplier stays a separate toggle because it is genuinely orthogonal.
@@ -40,20 +42,19 @@ Both simplify without losing capability. Flagged here so they are not mistaken f
 | Path | Responsibility |
 |---|---|
 | `package.json` | Module type, Node engine floor, `test` and `build:tasks` scripts |
-| `.gitignore` | `node_modules/`, `.claude/`, `.wrangler/` |
+| `.gitignore` | `node_modules/`, `.claude/`, `.wrangler/`, `.superpowers/` |
 | `src/split-pipes.mjs` | Depth-aware `\|` splitter — the one genuinely tricky parsing primitive |
 | `src/strip-markup.mjs` | Wiki markup → readable plain text |
 | `src/parse-tasks.mjs` | Wikitext → task records (uses the two modules above) |
-| `src/levels.mjs` | Player level lookup incl. `Total level` / `Combat` pseudo-skills |
+| `src/levels.mjs` | Player level lookup incl. the `Total level` / `Combat` / `Combat level` pseudo-skills |
 | `src/ranking.mjs` | Hard filters, effort model, scoring, sorting |
 | `src/almost-there.mjs` | Near-miss analysis grouped by skill |
-| `src/wikisync.mjs` | Proxy client + `localStorage` cache and fallback |
-| `src/config.mjs` | Proxy URL, default weights |
+| `src/player-state.mjs` | Levels, completions and regions: validation, `localStorage`, import/export |
+| `src/progress.mjs` | Completed totals and distance to the next region and trophy milestones |
+| `src/config.mjs` | Default effort weights and the milestone thresholds |
 | `src/app.mjs` | DOM wiring only — no logic worth testing |
 | `tools/build-tasks.mjs` | Fetch wiki, run parser, write `data/tasks.json` |
 | `data/tasks.json` | Committed build output, the app's only data source |
-| `worker/src/index.mjs` | CORS proxy with 5-minute edge cache |
-| `worker/wrangler.toml` | Worker config |
 | `test/fixtures/sample-rows.txt` | ~15 hand-picked rows covering every edge case |
 | `test/*.test.mjs` | Unit tests per module |
 | `index.html`, `styles.css` | Page shell |
@@ -770,7 +771,7 @@ git commit -m "feat: add wiki build script and dataset integrity tests"
 
 ### Task 5: Player levels and pseudo-skills
 
-`Total level` and `Combat` appear in requirements but are not real skills. WikiSync sends only a `levels` map, so `Combat` may be absent — in which case its one task must be treated as unverifiable rather than silently assumed met.
+`Total level`, `Combat` and `Combat level` appear in requirements but are not real skills. A player may not have entered their combat level, in which case those requirements are undeterminable and must be treated as unmet rather than silently assumed met — showing a task the player cannot do is worse than omitting one they can.
 
 **Files:**
 - Create: `src/levels.mjs`
@@ -812,6 +813,11 @@ test('Combat is null when absent', () => {
 
 test('Combat is read when present', () => {
   assert.equal(effectiveLevel('Combat', { ...levels, Combat: 100 }), 100);
+});
+
+test('"Combat level" is an alias for Combat', () => {
+  assert.equal(effectiveLevel('Combat level', { ...levels, Combat: 100 }), 100);
+  assert.equal(effectiveLevel('Combat level', levels), null);
 });
 
 test('Total level excludes Combat pseudo-skill', () => {
@@ -871,11 +877,15 @@ Expected: FAIL — `Cannot find module '../src/levels.mjs'`
 Create `src/levels.mjs`:
 
 ```js
-const PSEUDO = new Set(['Total level', 'Combat']);
+// The wiki spells the combat-level requirement two ways: {{Skillreq|Combat|N}}
+// on 6 rows and {{Skillreq|Combat level|50}} on one. Treating them as different
+// skills would leave that row permanently unsatisfiable, since "Combat level"
+// would fall through to the real-skill branch and resolve to an untrained 1.
+const PSEUDO = new Set(['Total level', 'Combat', 'Combat level']);
 
 /**
  * Resolve a requirement's skill name against a player's level map.
- * Returns null when the value cannot be determined from WikiSync data.
+ * Returns null when the value cannot be determined (combat level not entered).
  */
 export function effectiveLevel(skill, levels) {
   if (skill === 'Total level') {
@@ -886,7 +896,7 @@ export function effectiveLevel(skill, levels) {
       .filter(([name, lvl]) => !PSEUDO.has(name) && typeof lvl === 'number')
       .reduce((sum, [, lvl]) => sum + lvl, 0);
   }
-  if (skill === 'Combat') {
+  if (skill === 'Combat' || skill === 'Combat level') {
     return typeof levels.Combat === 'number' ? levels.Combat : null;
   }
   return typeof levels[skill] === 'number' ? levels[skill] : 1;
@@ -918,7 +928,7 @@ export function meetsRequirements(task, levels) {
 - [ ] **Step 4: Run the test to verify it passes**
 
 Run: `npm test`
-Expected: PASS — 58 tests total
+Expected: PASS — 59 tests total
 
 - [ ] **Step 5: Commit**
 
@@ -950,9 +960,6 @@ git commit -m "feat: resolve player levels including Total level and Combat"
 Create `src/config.mjs`:
 
 ```js
-// Replace after Task 9 with the deployed Worker URL.
-export const PROXY_BASE = 'https://eq-league-proxy.workers.dev';
-
 export const DEFAULT_WEIGHTS = {
   // Relative time cost of a tier, versus an easy task.
   base: { easy: 1, medium: 2.5, hard: 6, elite: 15, master: 40 },
@@ -1187,7 +1194,7 @@ export function rankTasks(tasks, ctx) {
 - [ ] **Step 5: Run the test to verify it passes**
 
 Run: `npm test`
-Expected: PASS — 74 tests total
+Expected: PASS — 75 tests total
 
 - [ ] **Step 6: Commit**
 
@@ -1329,7 +1336,7 @@ export function almostThere(tasks, ctx, maxGap = 3) {
 
     const [req] = unmet;
     // `have` is null when the level cannot be determined (Combat absent from
-    // WikiSync). There is no gap to plan around, so skip rather than letting
+    // not entered). There is no gap to plan around, so skip rather than letting
     // null coerce to 0 and invent one.
     if (req.have === null) continue;
 
@@ -1365,7 +1372,7 @@ export function almostThere(tasks, ctx, maxGap = 3) {
 - [ ] **Step 4: Run the test to verify it passes**
 
 Run: `npm test`
-Expected: PASS — 83 tests total
+Expected: PASS — 84 tests total
 
 - [ ] **Step 5: Commit**
 
@@ -1376,469 +1383,322 @@ git commit -m "feat: add almost-there near-miss analysis"
 
 ---
 
-### Task 8: Cloudflare Worker proxy
+### Task 8: Player state store
 
-`sync.runescape.wiki` sends no `Access-Control-Allow-Origin` header on any path, and its OPTIONS preflight returns 403. A browser therefore cannot call it directly. This Worker is required, not optional.
-
-The routing, CORS-origin selection and cache-key logic are pure functions. They
-live in a separate module so they can be unit-tested without a network call,
-satisfying the no-network constraint rather than skipping coverage.
+Replaces the WikiSync client and Cloudflare Worker, both dropped. WikiSync now
+returns `403 Please do not use WikiSync in your own projects`, and no other
+source publishes league skill levels or completed task ids. State is therefore
+entered by hand and kept in `localStorage`. **The app fetches nothing at
+runtime.**
 
 **Files:**
-- Create: `worker/src/lib.mjs`, `worker/src/index.mjs`, `worker/wrangler.toml`
-- Test: `test/worker-lib.test.mjs` (pure logic), plus manual deployment verification for the fetch path
+- Create: `src/player-state.mjs`
+- Test: `test/player-state.test.mjs`
 
 **Interfaces:**
 - Consumes: nothing
 - Produces:
-  - `ALLOWED_ORIGINS: string[]`, `UPSTREAM`, `GAMEMODE`, `UA`, `CACHE_SECONDS` from `worker/src/lib.mjs`
-  - `parseRsn(pathname: string) => string | null`
-  - `pickOrigin(originHeader: string) => string`
-  - `cacheKeyUrl(rsn: string) => string`
-  - `upstreamUrl(rsn: string) => string`
-  - `GET {PROXY_BASE}/player/:rsn` → WikiSync JSON with CORS headers, or `{ code: 'NO_USER_DATA' }` passed through with its status
-
-- [ ] **Step 1: Write the failing test for the pure logic**
-
-Create `test/worker-lib.test.mjs`:
-
-```js
-import { test } from 'node:test';
-import assert from 'node:assert/strict';
-import { parseRsn, pickOrigin, cacheKeyUrl, upstreamUrl, ALLOWED_ORIGINS }
-  from '../worker/src/lib.mjs';
-
-test('accepts a valid rsn path', () => {
-  assert.equal(parseRsn('/player/Nubles'), 'Nubles');
-});
-
-test('accepts names with spaces, underscores and hyphens', () => {
-  assert.equal(parseRsn('/player/Cool Guy_1'), 'Cool Guy_1');
-  assert.equal(parseRsn('/player/a-b'), 'a-b');
-});
-
-test('rejects names longer than 12 characters', () => {
-  assert.equal(parseRsn('/player/abcdefghijklm'), null);
-});
-
-test('rejects an empty name', () => {
-  assert.equal(parseRsn('/player/'), null);
-});
-
-test('rejects other paths', () => {
-  assert.equal(parseRsn('/'), null);
-  assert.equal(parseRsn('/player/Nubles/extra'), null);
-  assert.equal(parseRsn('/admin/Nubles'), null);
-});
-
-test('rejects path traversal attempts', () => {
-  assert.equal(parseRsn('/player/../secret'), null);
-});
-
-test('echoes an allowed origin', () => {
-  assert.equal(pickOrigin('http://localhost:8080'), 'http://localhost:8080');
-});
-
-test('falls back to the first allowed origin for unknown origins', () => {
-  assert.equal(pickOrigin('https://evil.example'), ALLOWED_ORIGINS[0]);
-  assert.equal(pickOrigin(''), ALLOWED_ORIGINS[0]);
-});
-
-test('cache key is case-insensitive and encoded', () => {
-  assert.equal(cacheKeyUrl('NuBLes'), cacheKeyUrl('nubles'));
-  assert.ok(cacheKeyUrl('Cool Guy').includes('Cool%20Guy'.toLowerCase())
-    || cacheKeyUrl('Cool Guy').includes('cool%20guy'));
-});
-
-test('upstream url targets the league gamemode', () => {
-  assert.equal(upstreamUrl('Nubles'),
-    'https://sync.runescape.wiki/runescape/player/Nubles/LEAGUE_2');
-});
-
-test('upstream url encodes spaces', () => {
-  assert.ok(upstreamUrl('Cool Guy').includes('Cool%20Guy'));
-});
-```
-
-- [ ] **Step 2: Run the test to verify it fails**
-
-Run: `npm test`
-Expected: FAIL — `Cannot find module '../worker/src/lib.mjs'`
-
-- [ ] **Step 3: Write the pure logic module**
-
-Create `worker/src/lib.mjs`:
-
-```js
-export const UPSTREAM = 'https://sync.runescape.wiki/runescape/player';
-export const GAMEMODE = 'LEAGUE_2';
-export const UA = 'EquilibriumLeagueTaskTracker/1.0 (personal tool, 3 users; +https://github.com/Nubles/Equilibrium_League_Task_Tracker)';
-export const CACHE_SECONDS = 300;
-
-export const ALLOWED_ORIGINS = [
-  'https://nubles.github.io',
-  'http://localhost:8080',
-  'http://127.0.0.1:8080',
-];
-
-const PLAYER_PATH = /^\/player\/([A-Za-z0-9 _-]{1,12})$/;
-
-/** Extract a RuneScape name from the request path, or null if malformed. */
-export function parseRsn(pathname) {
-  const match = PLAYER_PATH.exec(pathname);
-  return match ? match[1] : null;
-}
-
-/** Echo the request origin when allowed, otherwise fall back to the primary. */
-export function pickOrigin(originHeader) {
-  return ALLOWED_ORIGINS.includes(originHeader) ? originHeader : ALLOWED_ORIGINS[0];
-}
-
-/** Cache key. Lower-cased so name capitalisation does not fragment the cache. */
-export function cacheKeyUrl(rsn) {
-  return `https://cache.invalid/player/${encodeURIComponent(rsn.toLowerCase())}`;
-}
-
-export function upstreamUrl(rsn) {
-  return `${UPSTREAM}/${encodeURIComponent(rsn)}/${GAMEMODE}`;
-}
-```
-
-- [ ] **Step 4: Run the test to verify it passes**
-
-Run: `npm test`
-Expected: PASS — 94 tests total
-
-- [ ] **Step 5: Write the Worker**
-
-Create `worker/src/index.mjs`:
-
-```js
-import {
-  UA, CACHE_SECONDS, parseRsn, pickOrigin, cacheKeyUrl, upstreamUrl,
-} from './lib.mjs';
-
-function corsHeaders(request) {
-  return {
-    'Access-Control-Allow-Origin': pickOrigin(request.headers.get('Origin') || ''),
-    'Access-Control-Allow-Methods': 'GET, OPTIONS',
-    'Access-Control-Max-Age': '86400',
-    'Vary': 'Origin',
-  };
-}
-
-function json(body, status, request) {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json', ...corsHeaders(request) },
-  });
-}
-
-export default {
-  async fetch(request, env, ctx) {
-    if (request.method === 'OPTIONS') {
-      return new Response(null, { status: 204, headers: corsHeaders(request) });
-    }
-    if (request.method !== 'GET') {
-      return json({ code: 'METHOD_NOT_ALLOWED' }, 405, request);
-    }
-
-    const rsn = parseRsn(new URL(request.url).pathname);
-    if (rsn === null) {
-      return json({ code: 'BAD_REQUEST', error: 'Expected /player/{rsn}' }, 400, request);
-    }
-
-    const cacheKey = new Request(cacheKeyUrl(rsn));
-    const cache = caches.default;
-    const cached = await cache.match(cacheKey);
-    if (cached) {
-      const body = await cached.text();
-      return new Response(body, {
-        status: cached.status,
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Cache': 'HIT',
-          ...corsHeaders(request),
-        },
-      });
-    }
-
-    let upstream;
-    try {
-      upstream = await fetch(upstreamUrl(rsn), {
-        headers: { 'User-Agent': UA, Accept: 'application/json' },
-      });
-    } catch (err) {
-      return json({ code: 'UPSTREAM_UNREACHABLE', error: String(err) }, 502, request);
-    }
-
-    const text = await upstream.text();
-
-    // Cache successes and the stable NO_USER_DATA answer alike; both are quiet
-    // on the upstream and both are safe to serve briefly.
-    if (upstream.status === 200 || upstream.status === 403) {
-      ctx.waitUntil(cache.put(cacheKey, new Response(text, {
-        status: upstream.status,
-        headers: { 'Cache-Control': `max-age=${CACHE_SECONDS}` },
-      })));
-    }
-
-    return new Response(text, {
-      status: upstream.status,
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Cache': 'MISS',
-        ...corsHeaders(request),
-      },
-    });
-  },
-};
-```
-
-- [ ] **Step 6: Write the Worker config**
-
-Create `worker/wrangler.toml`:
-
-```toml
-name = "eq-league-proxy"
-main = "src/index.mjs"
-compatibility_date = "2026-08-13"
-workers_dev = true
-```
-
-- [ ] **Step 7: Verify it runs locally**
-
-Run from the `worker/` directory:
-
-```bash
-npx wrangler dev --port 8787
-```
-
-In a second terminal:
-
-```bash
-curl -s -i -H "Origin: http://localhost:8080" "http://localhost:8787/player/Nubles" | head -20
-```
-
-Expected: HTTP 403, an `Access-Control-Allow-Origin: http://localhost:8080` header, and body `{"code":"NO_USER_DATA","error":"No user data found."}`. The 403 is correct — it proves the upstream is reached and the CORS header is now present where it previously was not.
-
-- [ ] **Step 8: Verify the bad-path guard**
-
-```bash
-curl -s "http://localhost:8787/player/way-too-long-name-here"
-```
-
-Expected: `{"code":"BAD_REQUEST","error":"Expected /player/{rsn}"}`
-
-- [ ] **Step 9: Deploy**
-
-Run from `worker/`:
-
-```bash
-npx wrangler deploy
-```
-
-Record the deployed URL from the output. Update `PROXY_BASE` in `src/config.mjs` to match it.
-
-- [ ] **Step 6: Commit**
-
-```bash
-git add worker/src/lib.mjs worker/src/index.mjs worker/wrangler.toml \
-        test/worker-lib.test.mjs src/config.mjs
-git commit -m "feat: add Cloudflare Worker CORS proxy for WikiSync"
-```
-
----
-
-### Task 9: WikiSync client with cache and fallback
-
-**Files:**
-- Create: `src/wikisync.mjs`
-- Test: `test/wikisync.test.mjs`
-
-**Interfaces:**
-- Consumes: `PROXY_BASE` from `src/config.mjs`
-- Produces:
-  - `normalisePlayer(raw) => { levels: Record<string, number>, completedIds: number[] }`
-  - `fetchPlayer(rsn, { fetchImpl, storage }) => { levels, completedIds, stale: boolean, fetchedAt: string }`
-  - Throws `Error` with `.code = 'NO_USER_DATA'` when WikiSync has nothing and no cache exists
-
-The fetch function takes injected `fetchImpl` and `storage` so it is testable without network or a browser.
+  - `SKILLS: string[]` — the 29 real skills, exactly as the task data names them
+  - `MIN_LEVEL = 1`, `MAX_LEVEL = 150`, `ALWAYS_UNLOCKED = ['Global','Misthalin','Havenhythe']`
+  - `emptyState() => { levels: {}, completedIds: [], regions: string[] }`
+  - `setLevel(state, skill, level) => state` — immutable, throws on bad input
+  - `toggleTask(state, id) => state` — immutable
+  - `setRegions(state, regions) => state` — immutable, always re-adds the unlocked-by-default regions
+  - `parseTaskIds(text) => number[]` — pasted ids, any separator
+  - `exportState(state) => string`, `importState(text) => state`
+  - `loadState(storage) => state`, `saveState(storage, state) => void`
 
 - [ ] **Step 1: Write the failing test**
 
-Create `test/wikisync.test.mjs`:
+Create `test/player-state.test.mjs`:
 
 ```js
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { normalisePlayer, fetchPlayer } from '../src/wikisync.mjs';
+import {
+  SKILLS, ENTERABLE, MAX_LEVEL, emptyState, setLevel, toggleTask, setRegions,
+  parseTaskIds, exportState, importState, loadState, saveState,
+} from '../src/player-state.mjs';
 
-function memStorage() {
-  const map = new Map();
+function memStorage(seed) {
+  const map = new Map(seed ? [['eqleague:state', seed]] : []);
   return {
     getItem: (k) => (map.has(k) ? map.get(k) : null),
     setItem: (k, v) => map.set(k, v),
   };
 }
 
-const ok = (body, status = 200) => async () => ({
-  ok: status === 200, status, json: async () => body, text: async () => JSON.stringify(body),
+test('there are 29 real skills', () => {
+  assert.equal(SKILLS.length, 29);
+  assert.ok(SKILLS.includes('Necromancy'));
+  assert.ok(!SKILLS.includes('Combat'));
+  assert.ok(!SKILLS.includes('Total level'));
 });
 
-test('normalises levels and task ids', () => {
-  const p = normalisePlayer({ levels: { Attack: 50 }, league_tasks: [1, 2, 3] });
-  assert.deepEqual(p.levels, { Attack: 50 });
-  assert.deepEqual(p.completedIds, [1, 2, 3]);
+test('Combat is enterable even though it is not a skill', () => {
+  assert.ok(ENTERABLE.includes('Combat'));
+  assert.equal(ENTERABLE.length, 30);
+  assert.equal(setLevel(emptyState(), 'Combat', 152).levels.Combat, 152);
 });
 
-test('tolerates missing fields', () => {
-  const p = normalisePlayer({});
-  assert.deepEqual(p.levels, {});
-  assert.deepEqual(p.completedIds, []);
+test('the level ceiling admits combat 152 and Invention 150', () => {
+  assert.equal(MAX_LEVEL, 152);
+  assert.equal(setLevel(emptyState(), 'Invention', 150).levels.Invention, 150);
+  assert.throws(() => setLevel(emptyState(), 'Slayer', 153), /Slayer/);
 });
 
-test('fetches and caches a successful response', async () => {
+test('empty state starts with the three always-unlocked regions', () => {
+  const s = emptyState();
+  assert.deepEqual(s.levels, {});
+  assert.deepEqual(s.completedIds, []);
+  assert.deepEqual(s.regions, ['Global', 'Misthalin', 'Havenhythe']);
+});
+
+test('setLevel records a level', () => {
+  assert.equal(setLevel(emptyState(), 'Slayer', 73).levels.Slayer, 73);
+});
+
+test('setLevel does not mutate the original state', () => {
+  const before = emptyState();
+  setLevel(before, 'Slayer', 73);
+  assert.deepEqual(before.levels, {});
+});
+
+test('setLevel rejects an unknown skill', () => {
+  assert.throws(() => setLevel(emptyState(), 'Sailing', 50), /Sailing/);
+});
+
+test('setLevel rejects an out-of-range level', () => {
+  assert.throws(() => setLevel(emptyState(), 'Slayer', 0), /Slayer/);
+  assert.throws(() => setLevel(emptyState(), 'Slayer', 999), /Slayer/);
+});
+
+test('setLevel rejects a non-integer level', () => {
+  assert.throws(() => setLevel(emptyState(), 'Slayer', 73.5), /Slayer/);
+  assert.throws(() => setLevel(emptyState(), 'Slayer', 'abc'), /Slayer/);
+});
+
+test('toggleTask adds then removes', () => {
+  const on = toggleTask(emptyState(), 482);
+  assert.deepEqual(on.completedIds, [482]);
+  assert.deepEqual(toggleTask(on, 482).completedIds, []);
+});
+
+test('toggleTask keeps ids unique and sorted', () => {
+  let s = emptyState();
+  for (const id of [900, 12, 900, 3]) s = toggleTask(s, id);
+  assert.deepEqual(s.completedIds, [3, 12]);
+});
+
+test('toggleTask accepts id 0', () => {
+  assert.deepEqual(toggleTask(emptyState(), 0).completedIds, [0]);
+});
+
+test('setRegions always keeps the default-unlocked regions', () => {
+  const s = setRegions(emptyState(), ['Desert']);
+  assert.ok(s.regions.includes('Global'));
+  assert.ok(s.regions.includes('Misthalin'));
+  assert.ok(s.regions.includes('Havenhythe'));
+  assert.ok(s.regions.includes('Desert'));
+});
+
+test('parseTaskIds accepts commas, spaces and newlines', () => {
+  assert.deepEqual(parseTaskIds('482, 483\n1200 7'), [7, 482, 483, 1200]);
+});
+
+test('parseTaskIds dedupes and sorts', () => {
+  assert.deepEqual(parseTaskIds('9,9,1'), [1, 9]);
+});
+
+test('parseTaskIds returns empty for empty input', () => {
+  assert.deepEqual(parseTaskIds(''), []);
+  assert.deepEqual(parseTaskIds('   '), []);
+});
+
+test('importState drops unknown skills and out-of-range levels', () => {
+  const s = importState(JSON.stringify({
+    levels: { Slayer: 73, Sailing: 50, Magic: 999 },
+    completedIds: [5, 5, -1, 2.5, 3],
+    regions: ['Desert', 42],
+  }));
+  assert.deepEqual(s.levels, { Slayer: 73 });
+  assert.deepEqual(s.completedIds, [3, 5]);
+  assert.ok(s.regions.includes('Desert'));
+  assert.ok(!s.regions.includes(42));
+});
+
+test('export then import round-trips', () => {
+  let s = setLevel(emptyState(), 'Slayer', 73);
+  s = toggleTask(s, 482);
+  s = setRegions(s, ['Desert']);
+  assert.deepEqual(importState(exportState(s)), s);
+});
+
+test('loadState returns empty state when storage is empty', () => {
+  assert.deepEqual(loadState(memStorage()), emptyState());
+});
+
+test('loadState survives malformed stored JSON', () => {
+  assert.deepEqual(loadState(memStorage('{not json')), emptyState());
+});
+
+test('saveState then loadState preserves the state', () => {
   const storage = memStorage();
-  const res = await fetchPlayer('Nubles', {
-    fetchImpl: ok({ levels: { Attack: 50 }, league_tasks: [7] }), storage,
-  });
-  assert.equal(res.stale, false);
-  assert.deepEqual(res.completedIds, [7]);
-  assert.ok(storage.getItem('eqleague:player:nubles'));
-});
-
-test('falls back to cache when the proxy fails', async () => {
-  const storage = memStorage();
-  await fetchPlayer('Nubles', {
-    fetchImpl: ok({ levels: { Attack: 50 }, league_tasks: [7] }), storage,
-  });
-  const res = await fetchPlayer('Nubles', {
-    fetchImpl: async () => { throw new Error('offline'); }, storage,
-  });
-  assert.equal(res.stale, true);
-  assert.deepEqual(res.completedIds, [7]);
-});
-
-test('throws NO_USER_DATA when there is no data and no cache', async () => {
-  const storage = memStorage();
-  await assert.rejects(
-    () => fetchPlayer('Ghost', {
-      fetchImpl: ok({ code: 'NO_USER_DATA' }, 403), storage,
-    }),
-    (err) => err.code === 'NO_USER_DATA',
-  );
-});
-
-test('rsn lookup is case-insensitive in the cache key', async () => {
-  const storage = memStorage();
-  await fetchPlayer('NuBLes', {
-    fetchImpl: ok({ levels: {}, league_tasks: [1] }), storage,
-  });
-  assert.ok(storage.getItem('eqleague:player:nubles'));
+  const s = toggleTask(setLevel(emptyState(), 'Magic', 81), 482);
+  saveState(storage, s);
+  assert.deepEqual(loadState(storage), s);
 });
 ```
 
 - [ ] **Step 2: Run the test to verify it fails**
 
 Run: `npm test`
-Expected: FAIL — `Cannot find module '../src/wikisync.mjs'`
+Expected: FAIL — `Cannot find module '../src/player-state.mjs'`
 
 - [ ] **Step 3: Write the implementation**
 
-Create `src/wikisync.mjs`:
+Create `src/player-state.mjs`:
 
 ```js
-import { PROXY_BASE } from './config.mjs';
+const KEY = 'eqleague:state';
 
-const cacheKey = (rsn) => `eqleague:player:${rsn.trim().toLowerCase()}`;
+/**
+ * The 29 real skills, spelled exactly as the wiki task requirements spell them.
+ * A mismatch here would silently fail to satisfy requirements, so this list is
+ * taken from the parsed dataset rather than typed from memory.
+ */
+export const SKILLS = [
+  'Agility', 'Archaeology', 'Attack', 'Constitution', 'Construction', 'Cooking',
+  'Crafting', 'Defence', 'Divination', 'Dungeoneering', 'Farming', 'Firemaking',
+  'Fishing', 'Fletching', 'Herblore', 'Hunter', 'Invention', 'Magic', 'Mining',
+  'Necromancy', 'Prayer', 'Ranged', 'Runecrafting', 'Slayer', 'Smithing',
+  'Strength', 'Summoning', 'Thieving', 'Woodcutting',
+];
 
-/** Reduce a WikiSync payload to the two things the ranking needs. */
-export function normalisePlayer(raw) {
-  return {
-    levels: raw && typeof raw.levels === 'object' && raw.levels ? raw.levels : {},
-    completedIds: Array.isArray(raw && raw.league_tasks) ? raw.league_tasks : [],
-  };
+/**
+ * Combat is not a skill, but it gates 7 tasks and cannot be derived reliably
+ * here, so the player enters it alongside the skills. `levels.Combat` is what
+ * src/levels.mjs reads for both the "Combat" and "Combat level" requirements.
+ */
+export const ENTERABLE = [...SKILLS, 'Combat'];
+
+export const MIN_LEVEL = 1;
+// 152 rather than 120: Invention reaches 150 and combat level reaches 152.
+export const MAX_LEVEL = 152;
+export const ALWAYS_UNLOCKED = ['Global', 'Misthalin', 'Havenhythe'];
+
+export function emptyState() {
+  return { levels: {}, completedIds: [], regions: [...ALWAYS_UNLOCKED] };
 }
 
-function readCache(storage, rsn) {
-  try {
-    const cached = storage.getItem(cacheKey(rsn));
-    return cached ? JSON.parse(cached) : null;
-  } catch {
-    return null;
+export function setLevel(state, skill, level) {
+  if (!ENTERABLE.includes(skill)) {
+    throw new Error(`Unknown skill: ${skill}`);
   }
+  if (!Number.isInteger(level) || level < MIN_LEVEL || level > MAX_LEVEL) {
+    throw new Error(
+      `Level for ${skill} must be a whole number ${MIN_LEVEL}-${MAX_LEVEL}, got ${level}`);
+  }
+  return { ...state, levels: { ...state.levels, [skill]: level } };
+}
+
+export function toggleTask(state, id) {
+  const ids = new Set(state.completedIds);
+  if (ids.has(id)) ids.delete(id);
+  else ids.add(id);
+  return { ...state, completedIds: [...ids].sort((a, b) => a - b) };
+}
+
+export function setRegions(state, regions) {
+  return { ...state, regions: [...new Set([...ALWAYS_UNLOCKED, ...regions])] };
+}
+
+/** Parse pasted task ids. Any non-digit run separates them. */
+export function parseTaskIds(text) {
+  if (!text) return [];
+  const ids = String(text)
+    .split(/\D+/)
+    .filter((token) => token !== '')
+    .map(Number);
+  return [...new Set(ids)].sort((a, b) => a - b);
+}
+
+export function exportState(state) {
+  return JSON.stringify(state, null, 2);
 }
 
 /**
- * Fetch a player's league state through the proxy.
- * Falls back to the last known good response when the proxy is unreachable.
+ * Rebuild a state from untrusted JSON, discarding anything that does not fit.
+ * loadState routes through here too, so a corrupted or hand-edited localStorage
+ * value can never put an invalid level or id into the running app.
  */
-export async function fetchPlayer(rsn, { fetchImpl = fetch, storage } = {}) {
-  const url = `${PROXY_BASE}/player/${encodeURIComponent(rsn.trim())}`;
+export function importState(text) {
+  const raw = JSON.parse(text);
+  const state = emptyState();
 
-  let response;
+  if (raw && typeof raw.levels === 'object' && raw.levels !== null) {
+    for (const [skill, level] of Object.entries(raw.levels)) {
+      if (ENTERABLE.includes(skill)
+        && Number.isInteger(level)
+        && level >= MIN_LEVEL
+        && level <= MAX_LEVEL) {
+        state.levels[skill] = level;
+      }
+    }
+  }
+
+  if (Array.isArray(raw?.completedIds)) {
+    const ids = raw.completedIds.filter((id) => Number.isInteger(id) && id >= 0);
+    state.completedIds = [...new Set(ids)].sort((a, b) => a - b);
+  }
+
+  if (Array.isArray(raw?.regions)) {
+    const named = raw.regions.filter((r) => typeof r === 'string');
+    state.regions = [...new Set([...ALWAYS_UNLOCKED, ...named])];
+  }
+
+  return state;
+}
+
+export function loadState(storage) {
   try {
-    response = await fetchImpl(url);
+    const raw = storage.getItem(KEY);
+    return raw ? importState(raw) : emptyState();
   } catch {
-    const cached = readCache(storage, rsn);
-    if (cached) return { ...cached, stale: true };
-    const err = new Error('Could not reach the proxy and no cached data exists.');
-    err.code = 'PROXY_UNREACHABLE';
-    throw err;
+    return emptyState();
   }
+}
 
-  const body = await response.json().catch(() => ({}));
-
-  if (!response.ok) {
-    const cached = readCache(storage, rsn);
-    if (cached) return { ...cached, stale: true };
-    const err = new Error(body.error || 'No WikiSync data for that name.');
-    err.code = body.code || 'UNKNOWN';
-    throw err;
-  }
-
-  const player = normalisePlayer(body);
-  const record = { ...player, fetchedAt: new Date().toISOString() };
-  try {
-    storage.setItem(cacheKey(rsn), JSON.stringify(record));
-  } catch {
-    // Storage full or unavailable — a live result is still usable.
-  }
-  return { ...record, stale: false };
+export function saveState(storage, state) {
+  storage.setItem(KEY, exportState(state));
 }
 ```
 
 - [ ] **Step 4: Run the test to verify it passes**
 
 Run: `npm test`
-Expected: PASS — 100 tests total
+Expected: PASS — 105 tests total
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/wikisync.mjs test/wikisync.test.mjs
-git commit -m "feat: add WikiSync client with cache and offline fallback"
+git add src/player-state.mjs test/player-state.test.mjs
+git commit -m "feat: add local player state store with validation and import/export"
 ```
 
 ---
 
-### Task 10: Page shell and app wiring
-
-The milestone arithmetic is real logic, so it lives in its own module with unit
-tests. `src/app.mjs` is then pure DOM wiring with nothing left worth testing.
+### Task 9: Progress summary
 
 **Files:**
-- Create: `src/progress.mjs`, `index.html`, `styles.css`, `src/app.mjs`
-- Test: `test/progress.test.mjs` (milestone maths), plus manual verification of the DOM wiring
+- Create: `src/progress.mjs`
+- Test: `test/progress.test.mjs`
 
 **Interfaces:**
-- Consumes: `rankTasks` from `src/ranking.mjs`, `almostThere` from `src/almost-there.mjs`, `fetchPlayer` from `src/wikisync.mjs`, `DEFAULT_WEIGHTS`/`REGION_MILESTONES`/`TROPHY_THRESHOLDS` from `src/config.mjs`
-- Produces:
-  - `summariseProgress(tasks, completedIds: Set<number>) => { taskCount, points, nextRegionMilestone: number|null, tasksToNextRegion: number|null, nextTrophy: number|null, pointsToNextTrophy: number|null }`
-  - the running application
+- Consumes: `REGION_MILESTONES`, `TROPHY_THRESHOLDS` from `src/config.mjs`
+- Produces: `summariseProgress(tasks, completedIds: Set<number>) => { taskCount, points, nextRegionMilestone: number|null, tasksToNextRegion: number|null, nextTrophy: number|null, pointsToNextTrophy: number|null }`
 
-- [ ] **Step 1: Write the failing test for milestone maths**
+- [ ] **Step 1: Write the failing test**
 
 Create `test/progress.test.mjs`:
 
@@ -1933,9 +1793,28 @@ export function summariseProgress(tasks, completedIds) {
 - [ ] **Step 4: Run the test to verify it passes**
 
 Run: `npm test`
-Expected: PASS — 108 tests total
+Expected: PASS — 113 tests total
 
-- [ ] **Step 5: Write the page shell**
+- [ ] **Step 5: Commit**
+
+```bash
+git add src/progress.mjs test/progress.test.mjs
+git commit -m "feat: add progress and milestone summary"
+```
+
+---
+
+### Task 10: Page shell and app wiring
+
+**Files:**
+- Create: `index.html`, `styles.css`, `src/app.mjs`
+- Test: manual (DOM wiring only — every piece of logic it calls is already unit-tested)
+
+**Interfaces:**
+- Consumes: `rankTasks` from `src/ranking.mjs`, `almostThere` from `src/almost-there.mjs`, `summariseProgress` from `src/progress.mjs`, `DEFAULT_WEIGHTS` from `src/config.mjs`, and the whole of `src/player-state.mjs`
+- Produces: the running application
+
+- [ ] **Step 1: Write the page shell**
 
 Create `index.html`:
 
@@ -1951,35 +1830,39 @@ Create `index.html`:
 <body>
 <header>
   <h1>Equilibrium League — Next Task</h1>
-  <form id="rsn-form">
-    <input id="rsn" name="rsn" placeholder="RuneScape name" maxlength="12" required>
-    <button type="submit">Load</button>
-  </form>
   <p id="status" role="status"></p>
 </header>
 
-<section id="setup" hidden>
-  <h2>Your regions</h2>
-  <p class="hint">WikiSync does not report region unlocks, so pick them here.</p>
-  <div id="regions"></div>
-</section>
+<section id="progress"></section>
 
-<section id="controls" hidden>
+<details id="setup" open>
+  <summary>Your levels and regions</summary>
+  <p class="hint">
+    Nothing is fetched from the wiki or from Jagex — enter your league levels here.
+    Everything is stored in this browser only. <strong>Combat</strong> is your combat
+    level, not a skill; seven tasks are gated on it.
+  </p>
+  <div id="skills"></div>
+  <h3>Unlocked regions</h3>
+  <div id="regions"></div>
+  <h3>Backup</h3>
+  <p class="hint">Paste completed task ids (any separator), or move your data between devices.</p>
+  <textarea id="paste-ids" rows="2" placeholder="482, 483, 1200"></textarea>
+  <button id="add-ids" type="button">Mark these complete</button>
+  <button id="export" type="button">Export</button>
+  <button id="import" type="button">Import</button>
+</details>
+
+<section id="controls">
   <h2>Strategy</h2>
   <label>
     Points <input type="range" id="pvc" min="0" max="1" step="0.05" value="0"> Task count
     <span id="pvc-label">pure points</span>
   </label>
   <label><input type="checkbox" id="blessing"> Prioritise blessing tasks</label>
-  <details>
-    <summary>Effort weights (estimates — tune them)</summary>
-    <div id="weights"></div>
-  </details>
 </section>
 
-<section id="progress" hidden></section>
-
-<main id="results" hidden>
+<main>
   <h2>Do these next</h2>
   <ol id="task-list"></ol>
   <h2>Almost there</h2>
@@ -1991,117 +1874,167 @@ Create `index.html`:
 </html>
 ```
 
-- [ ] **Step 6: Write minimal styles**
+- [ ] **Step 2: Write the styles**
 
 Create `styles.css`:
 
 ```css
-:root { color-scheme: light dark; --gap: 1rem; }
-body { font: 16px/1.5 system-ui, sans-serif; margin: 0 auto; max-width: 52rem; padding: var(--gap); }
+:root { color-scheme: light dark; }
+body { font: 16px/1.5 system-ui, sans-serif; margin: 0 auto; max-width: 54rem; padding: 1rem; }
 h1 { font-size: 1.4rem; }
 h2 { font-size: 1.1rem; margin-top: 1.5rem; }
+h3 { font-size: .95rem; margin-bottom: .25rem; }
 .hint { opacity: .7; font-size: .875rem; }
 #status { min-height: 1.5em; }
 #status.error { color: #c0392b; font-weight: 600; }
-#status.stale { color: #b8860b; }
-#regions label { display: inline-block; margin: 0 .75rem .5rem 0; }
+#skills { display: grid; grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr)); gap: .35rem; }
+#skills label { display: flex; justify-content: space-between; gap: .4rem; font-size: .85rem; }
+#skills input { width: 3.6rem; }
+#regions label { display: inline-block; margin: 0 .75rem .4rem 0; }
+textarea { width: 100%; box-sizing: border-box; }
+button { margin: .25rem .25rem .25rem 0; }
 #task-list { padding-left: 1.25rem; }
-#task-list li { margin-bottom: .75rem; }
+#task-list li { margin-bottom: .8rem; }
 .task-name { font-weight: 600; }
 .task-meta { font-size: .85rem; opacity: .75; }
 .task-why { font-size: .8rem; }
 .task-why ul { margin: .25rem 0; padding-left: 1rem; }
-input[type=range] { vertical-align: middle; }
 @media (max-width: 480px) { body { padding: .5rem; } }
 ```
 
-- [ ] **Step 7: Write the app wiring**
+- [ ] **Step 3: Write the app wiring**
 
 Create `src/app.mjs`:
 
 ```js
 import { rankTasks } from './ranking.mjs';
 import { almostThere } from './almost-there.mjs';
-import { fetchPlayer } from './wikisync.mjs';
-import { DEFAULT_WEIGHTS } from './config.mjs';
 import { summariseProgress } from './progress.mjs';
+import { DEFAULT_WEIGHTS } from './config.mjs';
+import {
+  ENTERABLE, MIN_LEVEL, MAX_LEVEL, ALWAYS_UNLOCKED,
+  loadState, saveState, setLevel, toggleTask, setRegions,
+  parseTaskIds, exportState, importState,
+} from './player-state.mjs';
 
 const ALL_REGIONS = ['Global', 'Misthalin', 'Havenhythe', 'Karamja', 'Asgarnia',
   'Kandarin', 'Fremennik', 'Wilderness', 'Desert', 'Morytania', 'Tirannwn', 'Anachronia'];
-const ALWAYS = ['Global', 'Misthalin', 'Havenhythe'];
-const REGION_KEY = 'eqleague:regions';
-const RSN_KEY = 'eqleague:rsn';
 
 const $ = (id) => document.getElementById(id);
 let tasks = [];
-let player = null;
+let state = null;
 
-function selectedRegions() {
-  const saved = JSON.parse(localStorage.getItem(REGION_KEY) || 'null');
-  return saved || ALWAYS;
+function setStatus(text, kind = '') {
+  $('status').textContent = text;
+  $('status').className = kind;
 }
 
-function renderRegions() {
-  const chosen = new Set(selectedRegions());
-  $('regions').innerHTML = '';
-  for (const region of ALL_REGIONS) {
-    const locked = ALWAYS.includes(region);
-    const label = document.createElement('label');
-    label.innerHTML =
-      `<input type="checkbox" value="${region}" ${chosen.has(region) ? 'checked' : ''} ` +
-      `${locked ? 'disabled' : ''}> ${region}`;
-    label.querySelector('input').addEventListener('change', (e) => {
-      const next = new Set(selectedRegions());
-      if (e.target.checked) next.add(region); else next.delete(region);
-      localStorage.setItem(REGION_KEY, JSON.stringify([...next]));
-      render();
-    });
-    $('regions').append(label);
-  }
+function commit(next) {
+  state = next;
+  saveState(localStorage, state);
+  render();
 }
 
 function context() {
   return {
-    levels: player.levels,
-    completedIds: new Set(player.completedIds),
-    regions: selectedRegions(),
+    levels: state.levels,
+    completedIds: new Set(state.completedIds),
+    regions: state.regions,
     weights: DEFAULT_WEIGHTS,
     pointsVsCount: Number($('pvc').value),
     blessingHunt: $('blessing').checked,
   };
 }
 
+function renderSkills() {
+  // ENTERABLE, not SKILLS: combat level is not a skill but gates 7 tasks, and
+  // omitting it would leave every one of them permanently unreachable.
+  $('skills').innerHTML = '';
+  for (const skill of ENTERABLE) {
+    const label = document.createElement('label');
+    label.textContent = skill;
+    const input = document.createElement('input');
+    input.type = 'number';
+    input.min = String(MIN_LEVEL);
+    input.max = String(MAX_LEVEL);
+    input.value = state.levels[skill] ?? '';
+    input.addEventListener('change', () => {
+      const value = Number(input.value);
+      try {
+        commit(setLevel(state, skill, value));
+        setStatus(`${skill} set to ${value}.`);
+      } catch (err) {
+        setStatus(err.message, 'error');
+        input.value = state.levels[skill] ?? '';
+      }
+    });
+    label.append(input);
+    $('skills').append(label);
+  }
+}
+
+function renderRegions() {
+  $('regions').innerHTML = '';
+  for (const region of ALL_REGIONS) {
+    const fixed = ALWAYS_UNLOCKED.includes(region);
+    const label = document.createElement('label');
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.checked = state.regions.includes(region);
+    box.disabled = fixed;
+    box.addEventListener('change', () => {
+      const next = box.checked
+        ? [...state.regions, region]
+        : state.regions.filter((r) => r !== region);
+      commit(setRegions(state, next));
+    });
+    label.append(box, ` ${region}`);
+    $('regions').append(label);
+  }
+}
+
 function renderProgress(ctx) {
   const s = summariseProgress(tasks, ctx.completedIds);
-  $('progress').hidden = false;
   $('progress').innerHTML =
-    `<h2>Progress</h2><p><strong>${s.taskCount}</strong> tasks, ` +
+    `<h2>Progress</h2><p><strong>${s.taskCount}</strong> of ${tasks.length} tasks, ` +
     `<strong>${s.points.toLocaleString()}</strong> points.<br>` +
     (s.tasksToNextRegion === null
-      ? 'All regions unlocked. '
+      ? 'All region milestones reached. '
       : `Next region unlock in ${s.tasksToNextRegion} tasks. `) +
     (s.pointsToNextTrophy === null
       ? 'All trophies earned.'
       : `Next trophy in ${s.pointsToNextTrophy.toLocaleString()} points.`) +
-    `</p>`;
+    '</p>';
 }
 
 function renderTasks(ctx) {
   const ranked = rankTasks(tasks, ctx).slice(0, 50);
   $('task-list').innerHTML = '';
+
+  if (ranked.length === 0) {
+    $('task-list').innerHTML =
+      '<li>No available tasks. Add your levels above, or unlock more regions.</li>';
+    return;
+  }
+
   for (const t of ranked) {
     const li = document.createElement('li');
-    li.innerHTML =
+    const done = document.createElement('button');
+    done.type = 'button';
+    done.textContent = 'Done';
+    done.addEventListener('click', () => commit(toggleTask(state, t.id)));
+
+    const body = document.createElement('div');
+    body.innerHTML =
       `<div class="task-name">${t.name}</div>` +
       `<div class="task-meta">${t.tier} &middot; ${t.points} pts &middot; ${t.region}` +
       `${t.blessing ? ' &middot; blessing' : ''}` +
       `${t.hasOther ? ` &middot; needs: ${t.otherText}` : ''}</div>` +
-      `<details class="task-why"><summary>Why this rank?</summary><ul>` +
-      t.breakdown.map((b) => `<li>${b}</li>`).join('') + `</ul></details>`;
+      '<details class="task-why"><summary>Why this rank?</summary><ul>' +
+      t.breakdown.map((b) => `<li>${b}</li>`).join('') + '</ul></details>';
+
+    li.append(body, done);
     $('task-list').append(li);
-  }
-  if (ranked.length === 0) {
-    $('task-list').innerHTML = '<li>No available tasks. Check your region selection.</li>';
   }
 }
 
@@ -2114,7 +2047,6 @@ function renderAlmost(ctx) {
 }
 
 function render() {
-  if (!player) return;
   const ctx = context();
   $('pvc-label').textContent = ctx.pointsVsCount === 0 ? 'pure points'
     : ctx.pointsVsCount === 1 ? 'pure task count'
@@ -2122,84 +2054,92 @@ function render() {
   renderProgress(ctx);
   renderTasks(ctx);
   renderAlmost(ctx);
-  $('setup').hidden = false;
-  $('controls').hidden = false;
-  $('results').hidden = false;
 }
 
-function setStatus(text, kind = '') {
-  $('status').textContent = text;
-  $('status').className = kind;
-}
+function wireBackup() {
+  $('add-ids').addEventListener('click', () => {
+    const ids = parseTaskIds($('paste-ids').value);
+    if (ids.length === 0) {
+      setStatus('No task ids found in that text.', 'error');
+      return;
+    }
+    const known = new Set(tasks.map((t) => t.id));
+    const merged = new Set(state.completedIds);
+    let added = 0;
+    let unknown = 0;
+    for (const id of ids) {
+      if (!known.has(id)) { unknown++; continue; }
+      if (!merged.has(id)) { merged.add(id); added++; }
+    }
+    commit({ ...state, completedIds: [...merged].sort((a, b) => a - b) });
+    $('paste-ids').value = '';
+    setStatus(`Marked ${added} new task${added === 1 ? '' : 's'} complete`
+      + (unknown ? `, ignored ${unknown} unrecognised id${unknown === 1 ? '' : 's'}.` : '.'));
+  });
 
-async function load(rsn) {
-  setStatus('Loading…');
-  try {
-    player = await fetchPlayer(rsn, { storage: localStorage });
-    localStorage.setItem(RSN_KEY, rsn);
-    setStatus(
-      player.stale
-        ? `Showing cached data from ${new Date(player.fetchedAt).toLocaleString()} — the proxy was unreachable.`
-        : `Loaded ${player.completedIds.length} completed tasks.`,
-      player.stale ? 'stale' : '');
-    render();
-  } catch (err) {
-    player = null;
-    setStatus(
-      err.code === 'NO_USER_DATA'
-        ? 'No WikiSync data for that name. In game, open Settings, search "Wiki", and tick '
-          + '"Send my progression data to RuneScape Wiki". It only works on Leagues worlds, '
-          + 'and you must log in once after enabling it.'
-        : `Could not load: ${err.message}`,
-      'error');
-  }
+  $('export').addEventListener('click', async () => {
+    await navigator.clipboard.writeText(exportState(state));
+    setStatus('Copied your data to the clipboard.');
+  });
+
+  $('import').addEventListener('click', async () => {
+    try {
+      commit(importState(await navigator.clipboard.readText()));
+      renderSkills();
+      renderRegions();
+      setStatus('Imported from the clipboard.');
+    } catch {
+      setStatus('Clipboard did not contain valid exported data.', 'error');
+    }
+  });
 }
 
 async function init() {
   const res = await fetch('data/tasks.json');
   tasks = (await res.json()).tasks;
 
+  state = loadState(localStorage);
+  renderSkills();
   renderRegions();
-  $('rsn-form').addEventListener('submit', (e) => {
-    e.preventDefault();
-    load($('rsn').value);
-  });
+  wireBackup();
+
   for (const id of ['pvc', 'blessing']) {
     $(id).addEventListener('input', render);
   }
 
-  const saved = localStorage.getItem(RSN_KEY);
-  if (saved) {
-    $('rsn').value = saved;
-    load(saved);
+  render();
+  if (Object.keys(state.levels).length === 0) {
+    setStatus('Enter your league levels above to get recommendations.');
   }
 }
 
 init();
 ```
 
-- [ ] **Step 8: Serve and verify manually**
+- [ ] **Step 4: Serve and verify manually**
 
 ```bash
 npx http-server -p 8080 .
 ```
 
-Open `http://localhost:8080`. Verify:
-- The page loads with no console errors
-- Entering a name with no WikiSync data shows the "Settings → search Wiki" guidance
-- Region checkboxes persist across a page reload
+Open `http://localhost:8080` and verify:
+- The page loads with no console errors and shows 29 skill inputs
+- Entering a level updates the ranked list; entering `0` or `200` shows an error and reverts
+- Ticking **Done** on a task removes it from the list and increments the progress counts
+- Region checkboxes persist across a reload; Global/Misthalin/Havenhythe cannot be unticked
+- Pasting `482, 483` and pressing **Mark these complete** reports how many were added
 - Moving the slider to the far right reorders the list toward easy tasks
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/progress.mjs test/progress.test.mjs index.html styles.css src/app.mjs
-git commit -m "feat: add app shell, ranking UI and almost-there panel"
+git add index.html styles.css src/app.mjs
+git commit -m "feat: add app shell, level entry, ranking UI and almost-there panel"
 ```
 
 ---
 
-### Task 11: Deploy and verify end to end
+### Task 11: Document and deploy
 
 **Files:**
 - Create: `README.md`, `.github/workflows/refresh-tasks.yml`
@@ -2212,17 +2152,29 @@ Create `README.md`:
 ```markdown
 # Equilibrium League Task Tracker
 
-Tells you which Equilibrium League task to do next: filtered to what your
-levels and unlocked regions actually allow, then ranked by value per unit of
-effort.
+Tells you which Equilibrium League task to do next: filtered to what your levels
+and unlocked regions actually allow, then ranked by value per unit of effort.
 
 ## Setup
 
-1. In game, open Settings, search "Wiki", and tick **Send my progression data
-   to RuneScape Wiki**. This only works on Leagues worlds.
-2. Log in once on a Leagues world so data is sent.
-3. Open the site and enter your RuneScape name.
-4. Tick the regions you have unlocked — WikiSync does not report them.
+1. Open the site and enter your league skill levels.
+2. Tick the regions you have unlocked.
+3. Press **Done** on tasks as you complete them.
+
+Your data stays in your browser. Use **Export** / **Import** to move it between
+devices or share it.
+
+## Why manual entry
+
+The wiki's WikiSync API is the only place completed league task ids exist, and it
+refuses third-party use:
+
+> Please do not use WikiSync in your own projects.
+
+Jagex's own hiscores do not help either — the main hiscores return your *main*
+account rather than your league save, and the Leagues hiscores publish league
+points only, with no skill levels and no task completions. So there is nothing to
+sync from, and the app fetches nothing at runtime.
 
 ## Development
 
@@ -2231,20 +2183,20 @@ npm test              # run all unit tests
 npm run build:tasks   # refresh data/tasks.json from the wiki
 ```
 
-The app has zero runtime dependencies and no build step. Modules in `src/`
-are plain ES modules imported unchanged by both the browser and `node --test`.
+Zero runtime dependencies and no build step. Modules in `src/` are plain ES
+modules imported unchanged by both the browser and `node --test`.
 
-## Architecture
+`tools/build-tasks.mjs` is the only thing that talks to the wiki, and only when
+you run it. It rewrites `data/tasks.json` only when the task data actually
+changed.
 
-- `tools/build-tasks.mjs` parses the wiki once at build time into
-  `data/tasks.json`, so the app never calls the wiki at runtime.
-- `worker/` is a Cloudflare Worker that proxies WikiSync, which sends no CORS
-  headers and so cannot be called from a browser directly.
-- Ranking is a heuristic. The effort weights in `src/config.mjs` are estimates,
-  not measured data, and every ranked task shows its own score breakdown.
+## Ranking is a heuristic
+
+The effort weights in `src/config.mjs` are estimates, not measured data. Every
+ranked task shows a "Why this rank?" breakdown so you can judge it yourself.
 ```
 
-- [ ] **Step 2: Add a weekly data refresh workflow**
+- [ ] **Step 2: Add the weekly data refresh workflow**
 
 Create `.github/workflows/refresh-tasks.yml`:
 
@@ -2291,12 +2243,12 @@ git push -u origin main
 - [ ] **Step 4: Enable GitHub Pages**
 
 In the repository settings, set Pages to deploy from the `main` branch, root
-directory. Wait for the deployment, then confirm the site loads at
+directory. Wait for deployment, then confirm the site loads at
 `https://nubles.github.io/Equilibrium_League_Task_Tracker/`.
 
-**Check the `.mjs` MIME type before anything else.** Module scripts are rejected
-outright if the server sends the wrong `Content-Type`, which would break the
-whole app with only a console error to show for it:
+**Check the `.mjs` MIME type first.** Module scripts are rejected outright if the
+server sends the wrong `Content-Type`, which would break the whole app with only
+a console error to show for it:
 
 ```bash
 curl -sI https://nubles.github.io/Equilibrium_League_Task_Tracker/src/app.mjs | grep -i content-type
@@ -2308,17 +2260,12 @@ update the imports in `src/app.mjs` and the `<script src>` in `index.html`, and
 redeploy. Node still treats them as ES modules because `package.json` sets
 `"type": "module"`, so the tests are unaffected.
 
-- [ ] **Step 5: Verify end to end with a real account**
+- [ ] **Step 5: Verify end to end on the deployed site**
 
-Open the deployed site and enter a real RSN that has WikiSync enabled. Confirm:
-- Levels and completed tasks load (the status line reports a completed count)
-- Ranked tasks appear and none of them are already complete
-- The "Almost there" panel names real skills and level gaps
-
-Then answer the one open question from the spec: in DevTools, inspect the
-network response from the proxy and check whether the payload contains any
-region field beyond `levels` and `league_tasks`. If it does, replace the manual
-region picker with the synced value. If it does not, the picker stays.
+- Enter a handful of real levels and confirm the ranked list changes sensibly
+- Mark a task done and reload — it must stay done
+- Export, clear the browser's site data, then Import — state must come back intact
+- Check on a phone: the skill grid and task list must not scroll horizontally
 
 - [ ] **Step 6: Commit**
 
@@ -2334,23 +2281,21 @@ git push
 
 **Spec coverage.** Parser and nested-pipe trap → Tasks 1–3. Build-time data with
 zero runtime wiki traffic → Task 4. Pseudo-skills → Task 5. Hard filters, effort
-model, scoring, tunable and visible weights, score breakdowns → Task 6. "Almost
-there" → Task 7. Mandatory proxy with caching and honest User-Agent → Task 8.
-`NO_USER_DATA` guidance, stale-cache fallback, manual-entry degradation path →
-Task 9 (fallback) and Task 10 (guidance). Region picker for the unresolved
-question → Task 10, resolved in Task 11 Step 5. Testing requirements → every
-task. Out-of-scope items are absent, as intended.
+model, scoring, tunable weights, score breakdowns → Task 6. "Almost there" →
+Task 7. Player state, validation and import/export → Task 8. Milestone
+arithmetic → Task 9. UI → Task 10. Deployment and docs → Task 11.
 
-**Pre-flight amendment (2026-08-13).** Tasks 8 and 10 originally carried no
-automated tests. Their pure logic — the Worker's path parsing, CORS origin
-selection and cache keys, and the app's milestone arithmetic — was extracted into
-`worker/src/lib.mjs` and `src/progress.mjs` and unit-tested. No network is
-involved, so the no-network constraint still holds. Only genuinely untestable
-DOM wiring and live deployment remain as manual steps.
+**Pivot (2026-08-13).** The spec's WikiSync integration is gone. The endpoint now
+returns `403 Please do not use WikiSync in your own projects`, an explicit
+in-band refusal. Investigated alternatives and ruled all out: Jagex's main
+hiscores return the main account rather than the league save; `m=hiscore_league`
+is not a real endpoint; the Leagues hiscores are server-rendered and publish
+league points only, with no skill levels and no task completions. Completed task
+ids exist nowhere but WikiSync. Manual entry — which the spec already required as
+the mandatory degradation path — is therefore the primary path, and the
+Cloudflare Worker proxy is dropped entirely. The app now makes no network
+requests at runtime beyond loading its own `data/tasks.json`.
 
-**Known gap, accepted.** The spec lists "degrade to manual level entry and manual
-task ticking" if the wiki withdraws access. Tasks 9 and 10 implement the
-stale-cache half of that. Full manual entry is deliberately deferred: it is only
-needed if access is actually withdrawn, building it now is speculative, and the
-architecture already isolates it behind `fetchPlayer` returning
-`{levels, completedIds}` — any manual editor simply produces the same shape.
+**Earlier amendment.** Tasks originally carrying no automated tests had their pure
+logic extracted and unit-tested. Only genuinely untestable DOM wiring and live
+deployment remain manual.
